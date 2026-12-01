@@ -5,8 +5,8 @@
 <h3 align="center">Agentic software engineering at predator speed.</h3>
 
 <p align="center">
-  Open-source, Rust-native multi-agent coding terminal.<br>
-  Four specialist agents, each in its own git worktree, under your supervision — on your machine, with your own key.
+  Open-source, Rust-native autonomous coding agent for DeepSeek V4 Pro and V4.1 Flash.<br>
+  One agent or a four-specialist swarm, each in its own git worktree, under your supervision — on your machine, with your own key.
 </p>
 
 <p align="center">
@@ -34,6 +34,7 @@
 | | | |
 |:---:|:---:|:---:|
 | **Agentic REPL**<br>`raptor` plans, edits and runs commands with your consent | **Four-agent swarm**<br>frontend · backend · test · security, in parallel | **Worktree isolation**<br>every agent works in its own git worktree |
+| **Built for DeepSeek V4**<br>V4 Pro or V4.1 Flash, thinking mode, 1M-token context, prefix caching | **A real coding toolset**<br>exact-match edits, ranged reads, regex search, globs, plans, verified test runs | **Headless runs**<br>`raptor run "task"` for scripts and CI |
 | **Supervised review**<br>review → diff → test per worktree; `raptor merge --execute` for task worktrees, typed confirmation | **Deny-by-default tool policy**<br>catastrophic commands hard-denied, egress confirmed | **Local-first**<br>your machine, your DeepSeek key, nothing hosted |
 
 ## How A Swarm Run Flows
@@ -56,6 +57,9 @@ worktree with git. The single-task path (`raptor task`) adds a supervised
 - `raptor` opens an interactive agentic REPL: after a per-session file-system
   consent prompt the agent inspects the project, plans, edits files, and runs
   commands through a deny-by-default tool policy with developer confirmations.
+- `raptor run "task"` runs the same agent headless, for scripts and CI: progress
+  on stderr, the final answer on stdout, a non-zero exit status on failure.
+  Actions the REPL would ask about are declined unless you pass `--yes`.
 - `raptor swarm run "mission"` (or `/swarm` inside the REPL) launches a live
   four-specialist swarm — frontend, backend, test, and security agents — each
   working in its own isolated git worktree behind a real-time dashboard.
@@ -67,30 +71,69 @@ worktree with git. The single-task path (`raptor task`) adds a supervised
 - `raptor chat` for plain model chat, `raptor tui` for a read-only dashboard,
   `raptor doctor` for environment diagnostics.
 
-DeepSeek is the implemented execution provider today (default model
-`deepseek-v4-pro`). The `Provider` trait and provider catalog are the extension
-point for others; see [`ROADMAP.md`](ROADMAP.md).
+### The agent's tools
+
+| Tool | What it does |
+|---|---|
+| `read_file` | Reads a file; with `offset`/`limit` returns numbered line ranges of large files |
+| `edit_file` | Replaces an exact, unique string (or every occurrence) — no whole-file rewrites |
+| `write_file` | Creates a file or replaces its whole content |
+| `search_files` | Regex search across the project, honouring `.gitignore`, skipping binaries |
+| `find_files` | Finds files by glob (`*.rs`, `src/**/*.ts`) |
+| `update_plan` | Keeps a checklist the REPL and the swarm dashboard show as progress |
+| `list_directory`, `create_directory`, `change_directory` | Navigation |
+| `run_command` | Runs build, test, lint and git commands; failures end with `[exit code N]`, long output keeps its head and tail, `timeout_secs` up to 15 minutes |
+
+Every call goes through the tool policy first. The agent reads `RAPTOR.md`,
+`AGENTS.md` or `CLAUDE.md` from your repository as project instructions, and is
+prompted to verify its work: build, run the tests, read the exit code, fix and
+re-run.
+
+### DeepSeek models
+
+| Model id | Model |
+|---|---|
+| `deepseek-v4-pro` (default) | DeepSeek V4 Pro |
+| `deepseek-flash` | DeepSeek V4.1 Flash — faster and cheaper |
+
+Pick one with `/model` in the REPL (remembered for later sessions), the
+`RAPTOR_MODEL` environment variable, or `raptor run --model <id>`. `/effort`
+cycles the thinking effort through low, high and max. Retired names such as
+`deepseek-v4-flash` are mapped to their current equivalent. Requests use
+DeepSeek's thinking mode with tool calls, a 128K output budget, automatic
+retries with backoff, and a context guard that compacts the history at 75% of
+the 1M-token window while keeping the original task. Details:
+[`docs/deepseek-api.md`](docs/deepseek-api.md).
+
+DeepSeek is the implemented execution provider today. The `Provider` trait and
+provider catalog are the extension point for others; see
+[`ROADMAP.md`](ROADMAP.md).
 
 ## Install
 
-Prebuilt binaries for Linux (`.deb`), macOS (universal), and Windows are
-published on https://raptorlabs.dev with SHA-256 checksums. On Debian/Ubuntu:
+### From source (recommended)
+
+Prerequisites: Git, and Rust 1.88 or newer with Cargo.
 
 ```bash
-sudo apt install ./raptor-code_0.6.5_amd64.deb
-raptor --help
+cargo install --locked --git https://github.com/RaptorLabsHQ/raptorcode raptor-cli
 ```
 
-### From source
-
-Prerequisites: Git, and Rust 1.88 or newer with Cargo (the repository pins
-1.95.0 through `rust-toolchain.toml`).
+Or from a clone (the repository pins Rust 1.95.0 through
+`rust-toolchain.toml`, which rustup picks up automatically):
 
 ```bash
 git clone https://github.com/RaptorLabsHQ/raptorcode.git
 cd raptorcode
 cargo install --path crates/raptor-cli --force --locked
 ```
+
+### Prebuilt packages
+
+A Linux `.deb` of the last proprietary-era release (v0.6.5) is available from
+https://raptorlabs.dev; it predates the open-source changes in this
+repository. Open-source releases will be published here on GitHub, with
+SHA-256 checksums, as the release pipeline cuts them.
 
 The package is named `raptor-cli`; the installed commands are `raptor` and
 `raptorcode`. Build the Debian package locally with `./scripts/package-deb.sh`
@@ -100,9 +143,10 @@ The package is named `raptor-cli`; the installed commands are `raptor` and
 
 Get an API key from https://platform.deepseek.com/api_keys. RaptorCode reads
 `DEEPSEEK_API_KEY` from the environment, or asks for the key once on first run
-and stores it in `~/.raptor/.credentials` (owner-only permissions). The key is
-never printed, logged, or committed, and `/api` inside the REPL manages it
-without echoing it.
+and stores it in `~/.raptor/.credentials` (owner-only permissions); every
+command finds it the same way. A new key is checked with DeepSeek's free
+balance endpoint, so no tokens are spent. The key is never printed, logged, or
+committed, and `/api` inside the REPL manages it without echoing it.
 
 ## Quickstart
 
@@ -110,6 +154,8 @@ without echoing it.
 raptor                      # startup screen, then the interactive REPL
 raptor doctor               # check the local environment
 raptor chat "Explain this project"
+raptor run "Fix the failing test in src/parser.rs"           # headless, for scripts and CI
+raptor run --yes --model deepseek-flash "Add a --json flag"  # approve gray-zone actions, use Flash
 raptor swarm run "Build a SaaS landing page with auth"
 raptor review <task-id>     # inspect what the swarm produced
 raptor diff <task-id>
@@ -138,6 +184,7 @@ raptor agent show <id>
 raptor agent create --role <role> [--task <task-id>] [--provider <provider-id>] [--model <model-id>]
 raptor agent policy
 raptor chat "message"
+raptor run [--yes] [--model <id>] [--effort low|high|max] "task"
 raptor task "task description"
 raptor task list
 raptor task show <id>
@@ -171,6 +218,9 @@ RaptorCode treats model output and user-provided identifiers as untrusted.
   command.
 - The planning (`raptor swarm`) and proposal (`raptor swarm implement`) paths
   never execute model output or apply patches.
+- `raptor run` applies the same policy without a human present: hard denials
+  stay denied, and actions that would need a confirmation are declined unless
+  `--yes` approves them.
 - `raptor chat` sends only your message; it does not send repository contents,
   `.env` files, secrets, task metadata, or worktree files.
 - The dashboard is read-only. Merging requires `--execute` and an exact typed
@@ -181,10 +231,10 @@ merges. The full design is in [`docs/security.md`](docs/security.md).
 
 ## Current Limitations
 
-- Automatic patch application and fully autonomous loops outside the consented
-  REPL and swarm paths.
 - Providers other than DeepSeek, MCP, a desktop UI, cloud sync, team accounts,
   or an enterprise policy engine.
+- Resuming a swarm run after its agents reach the step limit; a stopped run's
+  work stays in the role worktrees for review.
 - OS-level sandboxing of the local agent (namespaces, seccomp, landlock); the
   userspace tool policy is a backstop, not a sandbox.
 
@@ -210,6 +260,7 @@ metadata foundations and are not yet an active policy enforcement system.
 |-- scripts/                 release.sh, package-deb.sh
 |-- templates/               swarm role templates
 |-- CHANGELOG.md
+|-- CODE_OF_CONDUCT.md
 |-- CONTRIBUTING.md
 |-- LICENSE-APACHE
 |-- LICENSE-MIT
@@ -236,7 +287,8 @@ metadata foundations and are not yet an active policy enforcement system.
 
 Contributions are welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md) for the
 development setup, the CI checks, and the commit conventions that drive the
-automated releases. Report vulnerabilities privately as described in
+automated releases, and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) for how we
+work together. Report vulnerabilities privately as described in
 [`SECURITY.md`](SECURITY.md).
 
 ## License

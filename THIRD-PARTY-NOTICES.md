@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Date: 2026-06-18
+Date: 2026-12-01
 Author: Bob Vasic
 Company: RaptorLabs.dev
 
@@ -20,14 +20,18 @@ present in the dependency tree.**
 | Crate | Purpose | License class |
 |-------|---------|---------------|
 | `crossterm` | Cross-platform terminal control | MIT |
+| `globset` | File globs for the agent's `find_files` and `search_files` tools | Unlicense OR MIT |
+| `ignore` | `.gitignore`-aware directory walking for the agent's search tools | Unlicense OR MIT |
 | `ratatui` | Terminal UI rendering | MIT |
+| `regex` | Regular expressions for the agent's `search_files` tool | MIT OR Apache-2.0 |
 | `reqwest` (rustls-tls) | HTTPS client for the DeepSeek API | MIT OR Apache-2.0 |
 | `serde` | Serialization framework | MIT OR Apache-2.0 |
 | `serde_json` | JSON serialization | MIT OR Apache-2.0 |
 
-The transitive graph (≈175 crates resolved in `Cargo.lock`) carries the same
-permissive license classes through `reqwest`/`rustls`, `tokio`, `hyper`, and the
-`serde` ecosystem.
+The transitive graph (about 220 crates resolved in `Cargo.lock`) carries the
+same permissive license classes through `reqwest`/`rustls`, `tokio`, `hyper`,
+the `serde` ecosystem and the ripgrep libraries (`walkdir`, `same-file` and
+`aho-corasick` are `Unlicense OR MIT`, used under MIT).
 
 ## Generating the complete attribution manifest
 

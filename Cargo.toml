@@ -17,7 +17,9 @@ authors = ["RaptorLabs.dev"]
 edition = "2021"
 # Dual-licensed: see LICENSE-MIT and LICENSE-APACHE.
 license = "MIT OR Apache-2.0"
-# Hard guard: never publish RaptorCode source crates to a public registry.
+# The crates are not published to crates.io: install from source
+# (`cargo install --git https://github.com/RaptorLabsHQ/raptorcode raptor-cli`)
+# or from a release build. Remove this once crates.io publishing is set up.
 publish = false
 repository = "https://github.com/RaptorLabsHQ/raptorcode"
 rust-version = "1.88"
@@ -44,12 +46,11 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# Release profile hardening. These raise the cost of reverse engineering the
-# shipped binary (symbol/debug stripping, aggressive cross-crate inlining) while
-# preserving runtime behavior. NOTE: panic strategy is intentionally left as the
-# default "unwind" — the live swarm runs each specialist on its own thread and
-# relies on unwinding to isolate a worker panic from the whole process; setting
-# panic = "abort" would tear down every worker on a single panic.
+# Release profile: small, fast binaries (symbols stripped, fat LTO, one codegen
+# unit). The panic strategy is intentionally left as the default "unwind": the
+# live swarm runs each specialist on its own thread and relies on unwinding to
+# isolate a worker panic from the whole process; panic = "abort" would tear
+# down every worker on a single panic.
 [profile.release]
 strip = "symbols"
 lto = true

@@ -100,7 +100,7 @@ Company: RaptorLabs.dev
 Interactive agentic mode has a broader trust boundary than the metadata-only `raptor agent` commands.
 
 - Agentic mode starts only after an explicit local file-system consent prompt.
-- Available tools are `write_file`, `read_file`, `list_directory`, `create_directory`, `change_directory`, and `run_command`.
+- Available tools are `read_file`, `edit_file`, `write_file`, `search_files`, `find_files`, `update_plan`, `list_directory`, `create_directory`, `change_directory`, and `run_command` (the set as of 2026-12-01).
 - `run_command` uses a shell command string from the model, so the consent prompt must be treated as granting privileged local execution for that session.
 - Shell commands run with a 120-second timeout and process-tree termination to reduce orphaned process risk: Unix process-group `kill` on Unix/macOS, and `taskkill /T /F /PID` on Windows (the std `child.kill()` only terminates `cmd.exe`, leaving any spawned child processes orphaned).
 - Tool results are appended to provider history as tool messages for auditability inside the active session.
@@ -116,10 +116,10 @@ Tool execution now lives in the dedicated `raptor-cli::agent_tools` module, and 
 
 File write policy:
 
-- `write_file` and `create_directory` targets are resolved against the agent working directory and lexically normalized (`.` and `..`) so non-existent targets can be compared.
+- `write_file`, `edit_file` and `create_directory` targets are resolved against the agent working directory and lexically normalized (`.` and `..`) so non-existent targets can be compared.
 - Writes inside the workspace root (the directory where `raptor` was launched, canonicalized at session start) are allowed.
 - The first write attempt outside the workspace prompts the developer explicitly; approval applies for the rest of the session, denial returns a policy error to the model without executing.
-- `read_file` and `list_directory` remain unrestricted reads under the existing session consent.
+- `read_file`, `search_files`, `find_files` and `list_directory` remain unrestricted reads under the existing session consent; `update_plan` has no side effects (it only echoes the checklist back).
 - Known limitation: normalization is lexical, so a symlink inside the workspace pointing outside it can bypass the boundary; shell commands can also write anywhere, which the command policy below only partially mitigates.
 
 Shell command policy (`run_command`):
@@ -164,7 +164,7 @@ Company: RaptorLabs.dev
 
 The interactive and live-swarm tool policy (`raptor-cli::tool_policy`) is now deny-by-default and gates network egress. RaptorCode remains a local-trust tool: the per-session consent prompt is the primary boundary, and these controls are backstops, not a sandbox.
 
-- **Deny-by-default dispatch.** `ToolPolicy::evaluate` permits only the known tool set. `write_file` and `create_directory` go through the write-boundary check, `run_command` through the shell-command policy, and `read_file`, `list_directory`, and `change_directory` are permitted as read-only/navigation tools. Any other tool name is denied and reported to the model as a policy error, so a tool added to `build_agent_tools` without a matching policy arm is refused until its policy is written instead of executing unpoliced.
+- **Deny-by-default dispatch.** `ToolPolicy::evaluate` permits only the known tool set. `write_file`, `edit_file` and `create_directory` go through the write-boundary check, `run_command` through the shell-command policy, and `read_file`, `search_files`, `find_files`, `list_directory`, `change_directory` and `update_plan` are permitted as read-only/navigation tools. A unit test fails if a tool in `build_agent_tools` has no policy arm. Any other tool name is denied and reported to the model as a policy error, so a tool added to `build_agent_tools` without a matching policy arm is refused until its policy is written instead of executing unpoliced.
 - **Network egress confirmation.** Shell segments whose command is a network tool (`curl`, `wget`, `nc`/`ncat`/`netcat`, `telnet`, `ssh`, `scp`, `sftp`, `rsync`, `ftp`) require explicit developer confirmation before execution. Reads stay unrestricted under session consent, so this confirmation is the control that keeps a read secret from being silently sent off the machine. It is first-token matching only — an interpreter one-liner (`python -c ...`) or a shell `/dev/tcp` redirect can still reach the network — so it raises cost rather than closing the channel. Network confinement (a network namespace) remains future `raptor-sandbox` work.
 
 Security assumption: because there is no hosting and the agent runs on the developer's own machine under explicit consent, OS-level isolation is intentionally out of scope for this iteration. These backstops reduce accidental and low-effort-malicious blast radius; they are not a defense against a determined actor with shell access the developer has already authorized.
@@ -175,7 +175,7 @@ Date: 2026-10-02
 Author: Bob Vasic
 Company: RaptorLabs.dev
 
-Findings from the full architecture review (`docs/architecture-review-2026-10-02.md`) applied to the tool boundary:
+Findings from the full architecture review of 2026-10-02 applied to the tool boundary:
 
 - **Shell wrappers are unwrapped.** The deny-list judged a segment by its first token, so `bash -c "rm -rf /"`, `sh -lc '...'`, `nohup rm -rf /`, `timeout 30 rm -rf /`, `env X=1 rm -rf /`, `eval`, and `exec` were allowed. `evaluate_shell_segment` now recognizes `sh`/`bash`/`zsh`/`dash`/`ksh -c`, `env`, `timeout`, `nohup`, `nice`, `time`, `eval`, `exec`, and `command`, and evaluates the wrapped command as a whole (so `;`/`&&` inside the quoted string are split and each part judged). Quote stripping trims unmatched leading/trailing quotes so the words of a split quoted string are analyzed bare. Still lexical: `$(...)`, backticks, `xargs`, `find -delete`, and interpreter one-liners remain out of scope, as documented above.
 - **`run_command` drains output and closes stdin.** stdout and stderr are read on background threads from spawn, so a command producing more than the kernel pipe buffer can no longer deadlock into a false timeout; stdin is `/dev/null`, so a command that prompts fails fast instead of hanging, and live-swarm workers never read the dashboard's terminal input.
@@ -204,7 +204,7 @@ Company: RaptorLabs.dev
 - Each role agent runs on its own thread inside its own isolated git worktree under `.raptor/worktrees/<task-id>/<role>/`, created through the validated worktree creation path.
 - Each worker constructs its own `ToolPolicy` rooted at its canonicalized worktree: writes outside the worktree require explicit developer confirmation, the catastrophic-command hard deny-list applies unchanged, and gray-zone shell commands require per-occurrence confirmation.
 - Policy confirmations are forwarded to the dashboard as modal prompts with a reply channel; denial returns a policy error to that agent's model. Quitting the dashboard (`q`/`Esc`) denies queued confirmations and requests a cooperative stop honored at step and tool-call boundaries.
-- Each agent is limited to 100 steps; `run_command` keeps the 120-second timeout with Unix process-group termination.
+- Each agent is limited to 100 steps; `run_command` keeps the 120-second default timeout (a call may ask for up to 900 seconds) with process-group termination.
 - Prompt context per agent is limited to the fixed role system prompt, the developer mission text, and that agent's own conversation and tool-result history; API keys and repository secrets are never included.
 - Live agents reuse the context budget guard, so per-agent history warns and compacts before DeepSeek's documented context limit.
 - Worker outcomes (completed, aborted, failed, files written, steps) are recorded in `.raptor/swarms/<task-id>.toml` with live-run lifecycle statuses for auditability.
@@ -431,3 +431,17 @@ Auditability requirements:
 ## Current Status
 
 The repository contains a Rust workspace with an implemented CLI router, base `raptor` startup screen, `raptor tui`, `raptor init`, `raptor doctor`, `raptor provider list`, `raptor chat`, `raptor swarm`, `raptor swarm implement <task-id> <role>`, `raptor swarm run "mission"`, `raptor agent list`, `raptor agent show <id>`, `raptor agent create`, `raptor agent policy`, `raptor task "description"`, `raptor task list`, `raptor task show <id>`, `raptor task abandon <id>`, `raptor task cleanup <id>`, `raptor review <task-id> [role]`, `raptor diff <task-id> [role]`, `raptor test <task-id>`, `raptor merge <task-id>` preflight dry run, and `raptor merge <task-id> --execute` supervised local merge execution. Security controls described here are implemented for startup key detection, read-only dashboard rendering, provider metadata inspection, DeepSeek chat, DeepSeek swarm planning artifacts, swarm implementation proposal artifacts, live swarm agentic execution with per-worktree tool policy, role-aware swarm review/diff inspection, supervised test execution, persisted read-only agent session metadata, permission policy display, task setup, task inspection, lifecycle updates, cleanup, and merge execution. They remain design requirements for future autonomous source modification workflows.
+
+## Headless Runs (`raptor run`)
+
+Date: 2026-12-01
+Author: Bob Vasic
+Company: RaptorLabs.dev
+
+`raptor run "<task>"` runs the single-agent tool loop without a terminal UI, for scripts and CI. Running the command is the consent: it works in the current directory with the same tool set as the REPL.
+
+- The same `ToolPolicy` applies, rooted at the canonicalized current directory: hard denials stay denied with or without flags.
+- With no human to ask, every decision that would prompt in the REPL (gray-zone shell commands, network egress, the first write outside the directory) is declined and reported to the model, which then has to find another way. `--yes` approves those decisions instead; each automatic approval or refusal is logged on stderr.
+- Progress, tool calls, policy decisions and retries go to stderr; only the final answer goes to stdout. A run that ends at the step limit, is cancelled, or fails exits with a non-zero status.
+- The agent reads project instructions from `RAPTOR.md`, `AGENTS.md` or `CLAUDE.md`. Those files are repository content, so in an untrusted repository they deserve the same scrutiny as any other code the agent will act on.
+
