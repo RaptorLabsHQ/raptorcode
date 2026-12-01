@@ -41,6 +41,12 @@ All notable RaptorCode changes will be documented in this file.
 
 ### Security
 
+- Updated `url` from 2.5.8 to 2.5.9 (RUSTSEC-2026-0592, stack overflow in
+  `Url::origin()` on nested `blob:` URLs) with `form_urlencoded` 1.2.3,
+  `quinn-udp` from 0.5.15 to 0.5.16 (RUSTSEC-2026-0538; lock file only, never
+  compiled) and `rustix` from 1.1.5 to 1.1.6 (RUSTSEC-2026-0486, yanked).
+  The nightly `ci` and `security` runs, red since 2026-11-22, pass again
+  (2026-12-01).
 - Updated `rustls` from 0.23.45 to 0.23.46 (RUSTSEC-2026-0346 to -0349),
   `rustls-webpki` from 0.103.15 to 0.103.16 (RUSTSEC-2026-0382),
   `webpki-roots` from 1.0.9 to 1.0.11 (RUSTSEC-2026-0381), `quinn-proto`
