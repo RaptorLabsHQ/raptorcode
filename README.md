@@ -152,7 +152,7 @@ cargo install --path crates/raptor-cli --force --locked
 ### Prebuilt packages
 
 A Linux `.deb` of the last proprietary-era release (v0.6.5) is available from
-https://raptorlabs.dev; it predates the open-source changes in this
+https://raptorcode.dev; it predates the open-source changes in this
 repository. Open-source releases will be published here on GitHub, with
 SHA-256 checksums, as the release pipeline cuts them.
 
@@ -255,9 +255,9 @@ RaptorCode treats model output and user-provided identifiers as untrusted.
 - Git and test commands use structured process arguments, never shell
   interpolation.
 - Tool execution runs through a deny-by-default policy: catastrophic commands
-  are hard-denied; privileged commands, known network tools (`curl`, `wget`,
-  `ssh`, `scp`, `rsync`, `nc`, …) and writes outside the worktree ask for
-  confirmation; recognised wrappers (`bash -c`, `env`, `timeout`, `nohup`,
+  are hard-denied; privileged commands, every `git push`, known network tools
+  (`curl`, `wget`, `ssh`, `scp`, `rsync`, `nc`, …) and writes outside the
+  worktree ask for confirmation; recognised wrappers (`bash -c`, `env`, `timeout`, `nohup`,
   `sudo`, …) are unwrapped before the check. The policy is lexical: command
   substitution, `xargs` and interpreter one-liners are not inspected. It is a
   backstop, not a sandbox (see [`docs/security.md`](docs/security.md)).
@@ -309,7 +309,7 @@ metadata foundations and are not yet an active policy enforcement system.
 |   |-- raptor-providers/    provider trait, catalog, DeepSeek client
 |   |-- raptor-sandbox/      reserved (empty)
 |   |-- raptor-store/        atomic local state under .raptor/
-|   |-- raptor-tools/        test-command detection for `raptor test`
+|   |-- raptor-tools/        test-command detection for `raptor test`, tool checks for `raptor doctor`
 |   `-- raptor-tui/          ratatui dashboard and startup screen
 |-- docs/
 |-- packaging/               AppStream metainfo for the .deb

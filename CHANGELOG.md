@@ -141,6 +141,12 @@ All notable RaptorCode changes will be documented in this file.
 
 ### Security
 
+- **Every `git push` asks first.** The tool policy confirmed only force
+  pushes; a plain push now needs the developer's approval too (declined in
+  `raptor run` unless `--yes`), matching SECURITY.md's promise of consent for
+  pushes. Git's actual subcommand is matched, so `git -C dir push` counts and
+  `git log --grep push` does not; a `+refspec` counts as a force push
+  (2026-12-01).
 - Updated `url` from 2.5.8 to 2.5.9 (RUSTSEC-2026-0592, stack overflow in
   `Url::origin()` on nested `blob:` URLs) with `form_urlencoded` 1.2.3,
   `quinn-udp` from 0.5.15 to 0.5.16 (RUSTSEC-2026-0538; lock file only, never
@@ -550,7 +556,7 @@ All notable RaptorCode changes will be documented in this file.
 - Live swarm agents and interactive agentic mode execute model-requested tools only after explicit developer consent and under the interactive tool policy; the planning and proposal swarm paths remain non-executing.
 - Prompt obfuscation and output redaction raise extraction cost but are not cryptographic protection. (Both layers were removed when RaptorCode became open source.)
 
-## v0.1.0 - 2026-05-26
+## v0.1.0 - 2026-05-21
 
 v0.1.0 is the first open-source MVP release for RaptorCode.
 

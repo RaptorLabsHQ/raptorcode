@@ -472,19 +472,22 @@ fn evaluate_shell_segment(segment: &str, depth: usize) -> PolicyDecision {
                 message: format!("The agent wants to power-cycle this machine: {segment}"),
             })
         }
-        "git" => {
-            let is_push = tokens.contains(&"push");
-            let is_force = tokens
-                .iter()
-                .any(|t| *t == "--force" || *t == "-f" || t.starts_with("--force-with-lease"));
-            if is_push && is_force {
-                PolicyDecision::Confirm(ConfirmationRequest {
-                    kind: ConfirmationKind::ShellCommand,
-                    message: format!("The agent wants to force-push: {segment}"),
-                })
+        // Pushing publishes commits to a remote: it is both network egress
+        // and an action the developer keeps control of (SECURITY.md), so every
+        // push asks; a force push says so, because it can rewrite history.
+        "git" if git_subcommand(&tokens[1..]) == Some("push") => {
+            let is_force = tokens.iter().any(|t| {
+                *t == "--force" || *t == "-f" || t.starts_with("--force-with-lease") || t.starts_with('+')
+            });
+            let message = if is_force {
+                format!("The agent wants to force-push: {segment}")
             } else {
-                PolicyDecision::Allow
-            }
+                format!("The agent wants to push to a remote repository: {segment}")
+            };
+            PolicyDecision::Confirm(ConfirmationRequest {
+                kind: ConfirmationKind::ShellCommand,
+                message,
+            })
         }
         // Network egress tools are a data-exfiltration channel: the agent can
         // read secrets it is otherwise allowed to read and POST them off the
@@ -503,6 +506,25 @@ fn evaluate_shell_segment(segment: &str, depth: usize) -> PolicyDecision {
         },
         _ => PolicyDecision::Allow,
     }
+}
+
+/// The git subcommand in `args` (the words after `git`), skipping git's own
+/// global options, including `-C <path>` and `-c <name=value>`, which take a
+/// value. `git -C repo push` is a push; `git log --grep push` is not.
+fn git_subcommand<'a>(args: &[&'a str]) -> Option<&'a str> {
+    let mut index = 0;
+    while let Some(&arg) = args.get(index) {
+        if arg == "-C" || arg == "-c" {
+            index += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            index += 1;
+            continue;
+        }
+        return Some(arg);
+    }
+    None
 }
 
 fn evaluate_redirect_targets(tokens: &[&str]) -> Option<PolicyDecision> {
@@ -736,6 +758,31 @@ mod tests {
     }
 
     #[test]
+    fn every_git_push_asks_and_force_pushes_say_so() {
+        let policy = workspace_policy();
+        let working_dir = Path::new("/work/project");
+        for (command, force) in [
+            ("git push origin main", false),
+            ("git push", false),
+            ("git -C ../other push origin HEAD", false),
+            ("git -c http.extraHeader=x push", false),
+            ("git push --force origin main", true),
+            ("git push origin +main", true),
+        ] {
+            let arguments = serde_json::json!({ "command": command }).to_string();
+            match policy.evaluate(working_dir, "run_command", &arguments) {
+                PolicyDecision::Confirm(request) => {
+                    assert_eq!(request.message.contains("force-push"), force, "{command}");
+                }
+                other => panic!("expected a confirmation for {command}, got {other:?}"),
+            }
+        }
+        assert_eq!(git_subcommand(&["-C", "repo", "status"]), Some("status"));
+        assert_eq!(git_subcommand(&["--no-pager", "log"]), Some("log"));
+        assert_eq!(git_subcommand(&[]), None);
+    }
+
+    #[test]
     fn ordinary_commands_are_allowed() {
         let policy = workspace_policy();
         let working_dir = Path::new("/work/project");
@@ -743,7 +790,8 @@ mod tests {
         for command in [
             "cargo build",
             "npm install",
-            "git push origin main",
+            "git commit -m 'push the button'",
+            "git log --grep push",
             "rm -rf node_modules",
             "grep -r raptor src/",
             "echo done > build.log",
