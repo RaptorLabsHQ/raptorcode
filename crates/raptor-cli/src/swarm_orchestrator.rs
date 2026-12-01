@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use raptor_core::{SwarmAgentRole, SwarmStatus, TaskId};
 use raptor_git::create_swarm_worktrees;
-use raptor_providers::{AgentMessage, DeepSeekProvider, DeepSeekRequestOptions, ModelId};
+use raptor_providers::{
+    AgentMessage, DeepSeekProvider, DeepSeekRequestOptions, ModelId, ProviderError,
+};
 use raptor_store::{persist_swarm_metadata, update_swarm_metadata};
 use raptor_tui::{run_swarm_dashboard, SwarmDashboardState, SwarmUiEvent};
 
@@ -374,6 +376,15 @@ fn run_swarm_agent_worker(config: SwarmWorkerConfig) -> SwarmAgentOutcome {
             return finish_aborted(config.agent_index, &config.events, outcome);
         }
         Err(error) => {
+            // An exhausted balance or a rejected key fails every agent the
+            // same way: stop the others now instead of letting each one run
+            // into it (and its retries) separately.
+            if matches!(
+                error,
+                ProviderError::InsufficientBalance(_) | ProviderError::AuthenticationFailed(_)
+            ) {
+                config.cancel.store(true, Ordering::Relaxed);
+            }
             let message = format!("agent error: {error}");
             let _ = config.events.send(SwarmUiEvent::AgentFailed {
                 agent: config.agent_index,

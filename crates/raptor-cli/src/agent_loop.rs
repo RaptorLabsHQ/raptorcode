@@ -153,6 +153,15 @@ pub(crate) fn run(
             // request is simply sent again.
             if server_interruptions < MAX_SERVER_INTERRUPTIONS {
                 server_interruptions += 1;
+                ui.on_event(AgentLoopEvent::Retrying {
+                    attempt: server_interruptions,
+                    max_attempts: MAX_SERVER_INTERRUPTIONS,
+                    reason: format!(
+                        "DeepSeek interrupted the generation ({})",
+                        step_result.finish_reason.as_deref().unwrap_or("unknown")
+                    ),
+                    wait: Duration::ZERO,
+                });
                 continue;
             }
             return Err(ProviderError::GenerationInterrupted(format!(
