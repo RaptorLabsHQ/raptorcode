@@ -770,6 +770,23 @@ impl Error for GitError {
     }
 }
 
+/// Paths with uncommitted changes (modified, staged, deleted or untracked
+/// and not ignored) in the repository's working tree, excluding RaptorCode's
+/// own `.raptor/` state. Swarm worktrees start from the last commit, so these
+/// changes are invisible to swarm agents.
+pub fn uncommitted_changes(repository_root: &RepositoryRoot) -> Result<Vec<String>, GitError> {
+    let status = git_output_text(
+        repository_root.path(),
+        &["status", "--porcelain", "--untracked-files=normal"],
+    )?;
+    Ok(status
+        .lines()
+        .filter_map(|line| line.get(3..))
+        .map(|path| path.trim().trim_matches('"').to_owned())
+        .filter(|path| !path.is_empty() && !path.starts_with(".raptor/") && path != ".raptor")
+        .collect())
+}
+
 fn git_output_line(current_dir: &Path, args: &[&str]) -> Option<String> {
     let output = Command::new("git")
         .args(args)
@@ -1136,6 +1153,46 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.path);
         }
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    }
+
+    #[test]
+    fn uncommitted_changes_lists_work_the_swarm_cannot_see_but_not_raptor_state() {
+        let test_dir = TestDir::create("uncommitted");
+        git(&test_dir.path, &["init", "-q"]);
+        git(
+            &test_dir.path,
+            &["config", "user.email", "test@example.com"],
+        );
+        git(&test_dir.path, &["config", "user.name", "Test"]);
+        git(&test_dir.path, &["config", "core.autocrlf", "false"]);
+        fs::write(test_dir.path.join("tracked.txt"), "one\n").unwrap();
+        git(&test_dir.path, &["add", "tracked.txt"]);
+        git(&test_dir.path, &["commit", "-q", "-m", "init"]);
+        let root = RepositoryRoot {
+            path: test_dir.path.clone(),
+        };
+        assert!(uncommitted_changes(&root).unwrap().is_empty());
+
+        fs::write(test_dir.path.join("tracked.txt"), "two\n").unwrap();
+        fs::write(test_dir.path.join("new.txt"), "new\n").unwrap();
+        fs::create_dir_all(test_dir.path.join(".raptor").join("tasks")).unwrap();
+        fs::write(test_dir.path.join(".raptor/tasks/t.toml"), "x").unwrap();
+
+        let mut changes = uncommitted_changes(&root).unwrap();
+        changes.sort();
+        assert_eq!(
+            changes,
+            vec!["new.txt".to_owned(), "tracked.txt".to_owned()]
+        );
     }
 
     #[test]

@@ -106,6 +106,11 @@ pub(crate) fn run_live_swarm(
         )));
     }
 
+    // Role worktrees start from the last commit; say so when the developer
+    // has changes the agents will not see.
+    let unseen_changes = raptor_git::uncommitted_changes(&repository_root)
+        .map(|paths| paths.len())
+        .unwrap_or(0);
     let plan = create_swarm_worktrees(&repository_root, &task_id)?;
     let mut metadata = crate::task_commands::swarm_metadata_from_plan(&plan, &mission);
     metadata.status = SwarmStatus::LiveRunning;
@@ -216,7 +221,20 @@ pub(crate) fn run_live_swarm(
         )));
     }
 
-    Ok(render_live_swarm_summary(task_id.as_str(), &outcomes))
+    let mut summary = render_live_swarm_summary(task_id.as_str(), &outcomes);
+    if unseen_changes > 0 {
+        summary.push_str(&uncommitted_changes_note(unseen_changes));
+    }
+    Ok(summary)
+}
+
+/// Tells the developer that the agents worked from the last commit, without
+/// the changes still uncommitted in their checkout.
+fn uncommitted_changes_note(count: usize) -> String {
+    let noun = if count == 1 { "file" } else { "files" };
+    format!(
+        "\nNote: {count} {noun} with uncommitted changes in your checkout were not visible to the agents — role worktrees start from the last commit. Commit first if the mission depends on them.\n"
+    )
 }
 
 fn render_live_swarm_summary(task_id: &str, outcomes: &[SwarmAgentOutcome]) -> String {
@@ -493,6 +511,12 @@ fn finish_aborted(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uncommitted_changes_note_counts_files() {
+        assert!(uncommitted_changes_note(1).contains("1 file with uncommitted changes"));
+        assert!(uncommitted_changes_note(3).contains("3 files with uncommitted changes"));
+    }
 
     #[test]
     fn mission_message_names_role_and_mission() {

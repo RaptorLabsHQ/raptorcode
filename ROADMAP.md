@@ -38,7 +38,7 @@ Shipped and stable (see the changelog for specifics):
 Near-term engineering (good places to contribute):
 
 - Resume a swarm run whose agents reached the step limit, from their saved histories, instead of starting over.
-- Warn before a swarm run when the working tree has uncommitted changes the role worktrees cannot see, with an opt-in to carry them over.
+- An opt-in to carry uncommitted changes into the swarm's role worktrees (today the run summary only notes how many changed files the agents could not see).
 - Per-role model choice for the swarm (for example Flash for the test agent).
 - A session cost estimate from DeepSeek's published peak and off-peak prices.
 - DeepSeek's strict tool-call mode (beta) as an opt-in.

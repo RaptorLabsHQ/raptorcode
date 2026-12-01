@@ -71,6 +71,9 @@ All notable RaptorCode changes will be documented in this file.
   (2026-12-01).
 - The REPL shows a spinner while the model reasons in streaming mode, so long
   max-effort steps no longer look frozen (2026-12-01).
+- **The swarm summary says when your uncommitted changes were not visible.**
+  Role worktrees start from the last commit; the run summary now notes how
+  many changed files in the checkout the agents could not see (2026-12-01).
 - `docs/deepseek-api.md` rewritten against DeepSeek's 2026-12-01
   documentation: models, request settings, finish reasons, errors and
   retries, context budget, key handling, and features deliberately not used
