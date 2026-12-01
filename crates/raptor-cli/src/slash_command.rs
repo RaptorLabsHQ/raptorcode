@@ -12,8 +12,9 @@ use std::io::Write as _;
 use std::path::Path;
 
 use raptor_providers::{
-    AgentMessage, CompletionMessage, DeepSeekProvider, DeepSeekReasoningEffort,
-    DeepSeekRequestOptions, DeepSeekResponseFormat, DeepSeekThinkingMode, ModelId, Provider,
+    canonical_deepseek_model_id, deepseek_model_display_name, AgentMessage, CompletionMessage,
+    DeepSeekProvider, DeepSeekReasoningEffort, DeepSeekRequestOptions, DeepSeekResponseFormat,
+    DeepSeekThinkingMode, ModelId, Provider, DEEPSEEK_FLASH_MODEL, DEEPSEEK_PRO_MODEL,
 };
 
 use crate::context_budget::ContextBudgetState;
@@ -179,16 +180,17 @@ fn handle_thinking(session: &mut SlashSession) -> ReplControl {
     ReplControl::Continue
 }
 
+/// Cycles the thinking effort low → high → max. Unlike `/thinking`, the
+/// conversation is kept: the effort level does not change what the history
+/// must contain, so there is nothing to invalidate.
 fn handle_effort(session: &mut SlashSession) -> ReplControl {
-    session.request_options.reasoning_effort = match session.request_options.reasoning_effort {
-        DeepSeekReasoningEffort::High => DeepSeekReasoningEffort::Max,
-        DeepSeekReasoningEffort::Max => DeepSeekReasoningEffort::High,
-    };
+    session.request_options.reasoning_effort = session.request_options.reasoning_effort.next();
     let label = session.request_options.reasoning_effort.label();
-    session.reset_conversation();
-    println!(
-        "  {C_GREEN_BOLD}✓  DeepSeek {label}{C_RESET}  {C_DIM}(conversation reset){C_RESET}\n"
-    );
+    let note = match session.request_options.thinking_mode {
+        DeepSeekThinkingMode::Enabled => "conversation kept",
+        DeepSeekThinkingMode::Disabled => "applies once /thinking is on",
+    };
+    println!("  {C_GREEN_BOLD}✓  DeepSeek {label}{C_RESET}  {C_DIM}({note}){C_RESET}\n");
     ReplControl::Continue
 }
 
@@ -316,7 +318,10 @@ fn handle_model(session: &mut SlashSession) -> ReplControl {
         }
         _ => {
             println!(" using defaults\r");
-            vec!["deepseek-v4-pro".to_owned(), "deepseek-v4-flash".to_owned()]
+            vec![
+                DEEPSEEK_PRO_MODEL.to_owned(),
+                DEEPSEEK_FLASH_MODEL.to_owned(),
+            ]
         }
     };
     println!();
@@ -325,8 +330,11 @@ fn handle_model(session: &mut SlashSession) -> ReplControl {
     let model_items: Vec<MenuItem> = model_list
         .iter()
         .map(|m| MenuItem {
-            label: m.clone(),
-            sublabel: if m.as_str() == session.model_id.as_str() {
+            label: match deepseek_model_display_name(m) {
+                Some(name) => format!("{m}  ({name})"),
+                None => m.clone(),
+            },
+            sublabel: if canonical_deepseek_model_id(m) == session.model_id.as_str() {
                 Some("current".to_owned())
             } else {
                 None
@@ -335,12 +343,16 @@ fn handle_model(session: &mut SlashSession) -> ReplControl {
         })
         .collect();
     if let Some(idx) = interactive_select(&model_items) {
-        if let Ok(new_model) = ModelId::new(&model_list[idx]) {
+        if let Ok(new_model) = ModelId::new(canonical_deepseek_model_id(&model_list[idx])) {
             *session.model_id = new_model;
             session.reset_conversation();
+            let saved = match crate::repl::save_model_choice(session.model_id.as_str()) {
+                Ok(()) => "saved as your default".to_owned(),
+                Err(error) => format!("not saved: {error}"),
+            };
             println!(
-                "  {C_GREEN_BOLD}✓  Model: {}{C_RESET}  {C_DIM}(conversation reset){C_RESET}",
-                session.model_id.as_str()
+                "  {C_GREEN_BOLD}✓  Model: {}{C_RESET}  {C_DIM}(conversation reset; {saved}){C_RESET}",
+                format_model_display_name(session.model_id.as_str())
             );
         }
     }

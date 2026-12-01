@@ -65,7 +65,7 @@ impl ToolPolicy {
         };
 
         match tool_name {
-            "write_file" | "create_directory" => {
+            "write_file" | "edit_file" | "create_directory" => {
                 let Some(path_str) = args["path"].as_str() else {
                     return PolicyDecision::Allow;
                 };
@@ -79,7 +79,8 @@ impl ToolPolicy {
             }
             // Read-only / navigation tools carry no write or execution risk and
             // run under the existing per-session file-system consent.
-            "read_file" | "list_directory" | "change_directory" => PolicyDecision::Allow,
+            "read_file" | "search_files" | "find_files" | "list_directory" | "change_directory"
+            | "update_plan" => PolicyDecision::Allow,
             // Deny by default. Any tool without an explicit policy arm — including
             // a future tool added to `build_agent_tools` before its policy is
             // written — is refused rather than executed unpoliced.

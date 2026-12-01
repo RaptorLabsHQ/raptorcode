@@ -11,18 +11,45 @@
 //! product has exactly one copy.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use raptor_providers::{
     AgentMessage, AgentStep, AgentStepResult, DeepSeekRequestOptions, ModelId, Provider,
     ProviderError, TokenUsage, ToolCall, ToolDefinition,
 };
 
-use crate::agent_tools::{describe_tool_call, execute_tool_call};
+use crate::agent_tools::{describe_tool_call, execute_tool_call, tool_result_failed};
 use crate::context_budget::{self, ContextBudgetNotice, ContextBudgetState};
 use crate::tool_policy::{ConfirmationKind, ConfirmationRequest, PolicyDecision, ToolPolicy};
 
 /// Model requests per run before the loop pauses with [`AgentLoopEnd::StepLimit`].
 pub(crate) const MAX_STEPS: u32 = 100;
+/// Back-to-back steps DeepSeek may interrupt on its side
+/// (`insufficient_system_resource`, `aborted`) before the loop gives up.
+const MAX_SERVER_INTERRUPTIONS: u32 = 2;
+/// Back-to-back text answers cut off by the output budget (`length`) that the
+/// loop asks the model to continue before handing back what it has.
+const MAX_LENGTH_CONTINUATIONS: u32 = 3;
+
+/// Times the loop resends a step that failed for a transient reason (network
+/// trouble, rate limit, overload, dropped stream) after the provider's own
+/// quick retries were used up, before the run ends with the error.
+const MAX_TRANSIENT_RETRIES: u32 = 5;
+
+/// Wait before the loop's `attempt`-th resend of a failed step: 4 s, 8 s,
+/// 16 s, 32 s, then 60 s, roughly two minutes in total.
+fn transient_retry_delay(attempt: u32) -> Duration {
+    if cfg!(test) {
+        return Duration::from_millis(1);
+    }
+    let seconds = 4u64 << attempt.clamp(1, 5).saturating_sub(1);
+    Duration::from_secs(seconds.min(60))
+}
+
+/// Sent after an answer the output budget cut off, so the model resumes it.
+const CONTINUE_AFTER_LENGTH: &str = "Your previous message hit the output token limit and was cut off. Continue exactly where it stopped, without repeating what you already wrote.";
+/// Returned for a tool call whose arguments the output budget cut off.
+const TRUNCATED_TOOL_CALL: &str = "error: this tool call was not run because your response hit the output token limit before its arguments were complete. Send smaller pieces: write a shorter file first and add the rest with edit_file, or split the work into several calls.";
 
 /// Everything the loop needs from its caller besides the message history.
 pub(crate) struct AgentLoopContext<'a> {
@@ -81,6 +108,14 @@ pub(crate) enum AgentLoopEvent {
     ToolFinished { outcome: ToolOutcome },
     /// Context-budget warning or compaction after a tool round.
     BudgetNotice(ContextBudgetNotice),
+    /// A step failed for a transient reason and will be sent again after
+    /// `wait`; any text streamed for the failed attempt is repeated.
+    Retrying {
+        attempt: u32,
+        max_attempts: u32,
+        reason: String,
+        wait: Duration,
+    },
     /// Every tool call of one round was processed.
     RoundFinished,
 }
@@ -102,43 +137,59 @@ pub(crate) fn run(
     history: &mut Vec<AgentMessage>,
     ui: &mut dyn AgentLoopUi,
 ) -> Result<AgentLoopEnd, ProviderError> {
+    let mut server_interruptions = 0;
+    let mut length_continuations = 0;
     for step in 1..=MAX_STEPS {
         if ui.cancelled() {
             return Ok(AgentLoopEnd::Cancelled);
         }
         ui.on_event(AgentLoopEvent::StepStarted { step });
 
-        let mut streamed = false;
-        let step_result = if context.streaming {
-            context.provider.complete_agent_step_streaming(
-                context.model_id,
-                history,
-                context.tools,
-                context.request_options,
-                &mut |delta| {
-                    if let Some(text) = delta.content {
-                        streamed = true;
-                        ui.on_event(AgentLoopEvent::ContentDelta(text));
-                    }
-                },
-            )
-        } else {
-            context.provider.complete_agent_step(
-                context.model_id,
-                history,
-                context.tools,
-                context.request_options,
-            )
+        let Some((step_result, streamed)) = request_step(context, history, ui, step)? else {
+            return Ok(AgentLoopEnd::Cancelled);
         };
-        ui.on_event(AgentLoopEvent::StepFinished);
+        if step_result.interrupted_by_server() {
+            // Nothing from an interrupted step enters the history: the same
+            // request is simply sent again.
+            if server_interruptions < MAX_SERVER_INTERRUPTIONS {
+                server_interruptions += 1;
+                continue;
+            }
+            return Err(ProviderError::GenerationInterrupted(format!(
+                "finish_reason={} on {} consecutive attempts",
+                step_result.finish_reason.as_deref().unwrap_or("unknown"),
+                MAX_SERVER_INTERRUPTIONS + 1
+            )));
+        }
+        server_interruptions = 0;
+        let filtered = step_result.finish_reason.as_deref() == Some("content_filter");
+        let hit_output_limit = step_result.hit_output_limit();
         let AgentStep {
             assistant_message,
             result,
             usage,
-        } = step_result?;
+            ..
+        } = step_result;
 
         let calls = match result {
-            AgentStepResult::Text(content) => {
+            AgentStepResult::Text(content)
+                if hit_output_limit && length_continuations < MAX_LENGTH_CONTINUATIONS =>
+            {
+                length_continuations += 1;
+                if !streamed && !content.is_empty() {
+                    ui.on_event(AgentLoopEvent::Narration(content));
+                }
+                if let Some(usage) = usage.as_ref() {
+                    ui.on_event(AgentLoopEvent::Usage(usage.clone()));
+                }
+                history.push(assistant_message);
+                history.push(AgentMessage::user(CONTINUE_AFTER_LENGTH));
+                continue;
+            }
+            AgentStepResult::Text(mut content) => {
+                if filtered {
+                    content.push_str("\n\n[DeepSeek's content filter stopped this response.]");
+                }
                 return Ok(AgentLoopEnd::Answered {
                     assistant_message,
                     content,
@@ -148,6 +199,7 @@ pub(crate) fn run(
             }
             AgentStepResult::ToolCalls(calls) => calls,
         };
+        length_continuations = 0;
 
         if !streamed {
             if let Some(text) = assistant_message.content.as_deref() {
@@ -168,6 +220,36 @@ pub(crate) fn run(
                 action: action.clone(),
                 call: call.clone(),
             });
+
+            if !context.tools.iter().any(|tool| tool.name == call.name) {
+                let available: Vec<&str> = context
+                    .tools
+                    .iter()
+                    .map(|tool| tool.name.as_str())
+                    .collect();
+                ui.on_event(AgentLoopEvent::ToolFinished {
+                    outcome: ToolOutcome::Failed,
+                });
+                history.push(AgentMessage::tool(
+                    call.id.clone(),
+                    format!(
+                        "error: there is no tool named {:?}. Available tools: {}.",
+                        call.name,
+                        available.join(", ")
+                    ),
+                ));
+                continue;
+            }
+
+            if hit_output_limit
+                && serde_json::from_str::<serde_json::Value>(&call.arguments).is_err()
+            {
+                ui.on_event(AgentLoopEvent::ToolFinished {
+                    outcome: ToolOutcome::Failed,
+                });
+                history.push(AgentMessage::tool(call.id.clone(), TRUNCATED_TOOL_CALL));
+                continue;
+            }
 
             let (outcome, result) = match context.tool_policy.evaluate(
                 context.working_dir,
@@ -216,6 +298,75 @@ pub(crate) fn run(
     Ok(AgentLoopEnd::StepLimit)
 }
 
+/// Sends one step, resending it after a pause when it fails for a transient
+/// reason (see [`ProviderError::is_transient`]). The history is never touched
+/// by a failed attempt: no tool ran, so the identical request is replayed.
+/// Returns `None` when the run was cancelled while waiting.
+fn request_step(
+    context: &AgentLoopContext<'_>,
+    history: &[AgentMessage],
+    ui: &mut dyn AgentLoopUi,
+    step: u32,
+) -> Result<Option<(AgentStep, bool)>, ProviderError> {
+    let mut attempt = 0;
+    loop {
+        let mut streamed = false;
+        let result = if context.streaming {
+            context.provider.complete_agent_step_streaming(
+                context.model_id,
+                history,
+                context.tools,
+                context.request_options,
+                &mut |delta| {
+                    if let Some(text) = delta.content {
+                        streamed = true;
+                        ui.on_event(AgentLoopEvent::ContentDelta(text));
+                    }
+                },
+            )
+        } else {
+            context.provider.complete_agent_step(
+                context.model_id,
+                history,
+                context.tools,
+                context.request_options,
+            )
+        };
+        ui.on_event(AgentLoopEvent::StepFinished);
+        match result {
+            Ok(step_result) => return Ok(Some((step_result, streamed))),
+            Err(error) if error.is_transient() && attempt < MAX_TRANSIENT_RETRIES => {
+                attempt += 1;
+                let wait = transient_retry_delay(attempt);
+                ui.on_event(AgentLoopEvent::Retrying {
+                    attempt,
+                    max_attempts: MAX_TRANSIENT_RETRIES,
+                    reason: error.to_string(),
+                    wait,
+                });
+                if !wait_unless_cancelled(ui, wait) {
+                    return Ok(None);
+                }
+                ui.on_event(AgentLoopEvent::StepStarted { step });
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Sleeps for `wait` in short slices, returning `false` as soon as the run
+/// is cancelled.
+fn wait_unless_cancelled(ui: &dyn AgentLoopUi, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    while Instant::now() < deadline {
+        if ui.cancelled() {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100).min(wait));
+    }
+    !ui.cancelled()
+}
+
 fn execute(
     working_dir: &mut PathBuf,
     action: &str,
@@ -226,7 +377,7 @@ fn execute(
         action: action.to_owned(),
     });
     let result = execute_tool_call(working_dir, &call.name, &call.arguments);
-    let outcome = if result.starts_with("error:") {
+    let outcome = if tool_result_failed(&call.name, &result) {
         ToolOutcome::Failed
     } else {
         ToolOutcome::Succeeded
@@ -385,6 +536,7 @@ mod tests {
             },
             result: AgentStepResult::Text(content.to_owned()),
             usage: usage(),
+            finish_reason: Some("stop".to_owned()),
         }
     }
 
@@ -408,6 +560,7 @@ mod tests {
             },
             result: AgentStepResult::ToolCalls(calls),
             usage: usage(),
+            finish_reason: Some("tool_calls".to_owned()),
         }
     }
 
@@ -502,6 +655,192 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    fn finished_with(mut step: AgentStep, finish_reason: &str) -> AgentStep {
+        step.finish_reason = Some(finish_reason.to_owned());
+        step
+    }
+
+    fn retry_events(ui: &RecordingUi) -> usize {
+        ui.events
+            .iter()
+            .filter(|event| matches!(event, AgentLoopEvent::Retrying { .. }))
+            .count()
+    }
+
+    #[test]
+    fn transient_failures_are_resent_without_touching_history() {
+        let workspace = TestDir::create("transient");
+        let provider = ScriptedProvider::new(vec![
+            Err(ProviderError::HttpTransport("connection reset".to_owned())),
+            Err(ProviderError::RateLimited("busy".to_owned())),
+            Ok(text_step("Recovered.")),
+        ]);
+        let mut ui = RecordingUi::default();
+        let mut messages = history();
+
+        let end = run_loop(&provider, &workspace.path, true, &mut ui, &mut messages).unwrap();
+
+        assert!(
+            matches!(end, AgentLoopEnd::Answered { ref content, .. } if content == "Recovered.")
+        );
+        assert_eq!(provider.requests(), 3);
+        assert_eq!(retry_events(&ui), 2);
+        assert_eq!(
+            messages.len(),
+            2,
+            "failed attempts leave no trace in history"
+        );
+    }
+
+    #[test]
+    fn transient_failures_give_up_after_the_retry_budget() {
+        let workspace = TestDir::create("transient-exhausted");
+        let provider = ScriptedProvider::new(vec![Err(ProviderError::HttpStatus {
+            detail: "overloaded".to_owned(),
+            status: 503,
+        })]);
+        let mut ui = RecordingUi::default();
+        let mut messages = history();
+
+        let error =
+            run_loop(&provider, &workspace.path, false, &mut ui, &mut messages).unwrap_err();
+
+        assert!(matches!(
+            error,
+            ProviderError::HttpStatus { status: 503, .. }
+        ));
+        assert_eq!(provider.requests(), MAX_TRANSIENT_RETRIES as usize + 1);
+    }
+
+    #[test]
+    fn an_answer_cut_off_by_the_output_limit_is_continued() {
+        let workspace = TestDir::create("length-text");
+        let provider = ScriptedProvider::new(vec![
+            Ok(finished_with(text_step("First half"), "length")),
+            Ok(text_step(" and the rest.")),
+        ]);
+        let mut ui = RecordingUi::default();
+        let mut messages = history();
+
+        let end = run_loop(&provider, &workspace.path, false, &mut ui, &mut messages).unwrap();
+
+        assert!(
+            matches!(end, AgentLoopEnd::Answered { ref content, .. } if content == " and the rest.")
+        );
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[2].content.as_deref(), Some("First half"));
+        assert_eq!(messages[3].content.as_deref(), Some(CONTINUE_AFTER_LENGTH));
+        assert!(ui
+            .events
+            .iter()
+            .any(|event| matches!(event, AgentLoopEvent::Narration(text) if text == "First half")));
+    }
+
+    #[test]
+    fn a_tool_call_cut_off_by_the_output_limit_is_not_run() {
+        let workspace = TestDir::create("length-tool");
+        let mut truncated = tool_step(None, &[("write_file", serde_json::json!({}))]);
+        let calls = vec![ToolCall {
+            id: "call_0".to_owned(),
+            name: "write_file".to_owned(),
+            arguments: r#"{"path":"big.rs","content":"fn ma"#.to_owned(),
+        }];
+        truncated.assistant_message.tool_calls = Some(calls.clone());
+        truncated.result = AgentStepResult::ToolCalls(calls);
+        let provider = ScriptedProvider::new(vec![
+            Ok(finished_with(truncated, "length")),
+            Ok(text_step("Wrote it in parts.")),
+        ]);
+        let mut ui = RecordingUi::default();
+        let mut messages = history();
+
+        let end = run_loop(&provider, &workspace.path, false, &mut ui, &mut messages).unwrap();
+
+        assert!(matches!(end, AgentLoopEnd::Answered { .. }));
+        assert!(!workspace.path.join("big.rs").exists());
+        assert_eq!(messages[3].role, AgentMessageRole::Tool);
+        assert_eq!(messages[3].content.as_deref(), Some(TRUNCATED_TOOL_CALL));
+        assert_eq!(tool_outcomes(&ui), vec![&ToolOutcome::Failed]);
+    }
+
+    #[test]
+    fn server_interruptions_are_resent_then_reported() {
+        let workspace = TestDir::create("interrupted");
+        let provider = ScriptedProvider::new(vec![
+            Ok(finished_with(
+                text_step("partial"),
+                "insufficient_system_resource",
+            )),
+            Ok(text_step("Complete answer.")),
+        ]);
+        let mut ui = RecordingUi::default();
+        let mut messages = history();
+        let end = run_loop(&provider, &workspace.path, false, &mut ui, &mut messages).unwrap();
+        assert!(
+            matches!(end, AgentLoopEnd::Answered { ref content, .. } if content == "Complete answer.")
+        );
+        assert_eq!(messages.len(), 2, "the interrupted attempt is not recorded");
+
+        let always_interrupted =
+            ScriptedProvider::new(vec![Ok(finished_with(text_step("partial"), "aborted"))]);
+        let mut ui = RecordingUi::default();
+        let mut messages = history();
+        let error = run_loop(
+            &always_interrupted,
+            &workspace.path,
+            false,
+            &mut ui,
+            &mut messages,
+        )
+        .unwrap_err();
+        assert!(matches!(error, ProviderError::GenerationInterrupted(_)));
+        assert_eq!(
+            always_interrupted.requests(),
+            MAX_SERVER_INTERRUPTIONS as usize + 1
+        );
+    }
+
+    #[test]
+    fn unknown_tools_are_answered_with_the_tool_list() {
+        let workspace = TestDir::create("unknown-tool");
+        let provider = ScriptedProvider::new(vec![
+            Ok(tool_step(
+                None,
+                &[("delete_everything", serde_json::json!({}))],
+            )),
+            Ok(text_step("Used a real tool instead.")),
+        ]);
+        let mut ui = RecordingUi::default();
+        let mut messages = history();
+
+        run_loop(&provider, &workspace.path, false, &mut ui, &mut messages).unwrap();
+
+        let result = messages[3].content.as_deref().unwrap();
+        assert!(
+            result.contains("no tool named \"delete_everything\""),
+            "{result}"
+        );
+        assert!(result.contains("edit_file"), "{result}");
+        assert_eq!(tool_outcomes(&ui), vec![&ToolOutcome::Failed]);
+    }
+
+    #[test]
+    fn a_content_filter_stop_is_flagged_in_the_answer() {
+        let workspace = TestDir::create("filtered");
+        let provider = ScriptedProvider::new(vec![Ok(finished_with(
+            text_step("Partial"),
+            "content_filter",
+        ))]);
+        let mut ui = RecordingUi::default();
+        let mut messages = history();
+
+        let end = run_loop(&provider, &workspace.path, false, &mut ui, &mut messages).unwrap();
+
+        assert!(
+            matches!(end, AgentLoopEnd::Answered { ref content, .. } if content.contains("content filter"))
+        );
     }
 
     #[test]

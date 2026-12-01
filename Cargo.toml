@@ -34,7 +34,12 @@ raptor-store = { path = "crates/raptor-store" }
 raptor-tools = { path = "crates/raptor-tools" }
 raptor-tui = { path = "crates/raptor-tui" }
 crossterm = "0.29"
+# Content search and file globbing for the agent's search_files / find_files
+# tools (the ripgrep libraries: .gitignore-aware walking, regex, globs).
+globset = "0.4"
+ignore = "0.4"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
+regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

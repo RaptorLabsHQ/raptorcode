@@ -8,7 +8,73 @@ All notable RaptorCode changes will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- **DeepSeek V4.1 Flash support under its current API name.** The model
+  catalog offers `deepseek-v4-pro` (DeepSeek-V4-Pro-0813, still the default)
+  and `deepseek-flash` (DeepSeek-V4.1-Flash-1017). Retired names
+  (`deepseek-v4-flash`, `deepseek-v4-flash-vision-exp`, `deepseek-chat`,
+  `deepseek-reasoner`) are mapped to `deepseek-flash` before a request is sent
+  (2026-12-01).
+- **One model choice for every command.** `RAPTOR_MODEL` selects the model;
+  otherwise `/model` saves the REPL choice to `~/.raptor/model`, and the REPL,
+  `raptor chat`, `raptor run`, `raptor swarm run` and the planning commands all
+  use it. The startup banner shows the model the session will actually use
+  (2026-12-01).
+- **`raptor run "<task>"`: headless, fully autonomous runs for scripts and
+  CI.** The single-agent loop runs without a terminal UI: progress goes to
+  stderr, the final answer to stdout, and the exit status reports success.
+  Actions the REPL would ask about are declined unless `--yes` approves them;
+  `--model` and `--effort low|high|max` override the defaults (2026-12-01).
+- **Agent tools for precise, cheap edits and fast navigation.**
+  `edit_file` replaces an exact, unique string (or every occurrence with
+  `replace_all`), including LF edits to CRLF files; `read_file` takes `offset`
+  and `limit` and numbers the lines it returns; `search_files` is a
+  `.gitignore`-aware regex search; `find_files` matches file globs;
+  `update_plan` records a checklist the REPL and the swarm dashboard show as
+  progress (2026-12-01).
+- **Project instructions.** The first of `RAPTOR.md`, `AGENTS.md` or
+  `CLAUDE.md` found in the working directory or the checkout root is added to
+  the agent's system prompt (capped at 24 KB), for the REPL agent, swarm
+  workers and `raptor run` (2026-12-01).
+- **`low` reasoning effort.** `/effort` cycles low → high → max and keeps the
+  conversation (2026-12-01).
+
 ### Changed
+
+- **Agent prompts teach the tools and verification.** The REPL and swarm
+  prompts tell the model to explore with the search tools, change existing
+  files with `edit_file`, read exit codes, re-run failing builds and tests
+  until they pass, and leave git history alone unless asked; they also name
+  the platform and shell (2026-12-01).
+- **`run_command` output the model can act on.** Output is capped at 30 KB
+  instead of 4 KB and keeps both its start and its end; a failing command
+  ends with `[exit code N]`; `timeout_secs` (up to 900) raises the 120 s limit
+  for slow builds; a stopped command still returns what it printed (2026-12-01).
+- **Requests set `max_tokens` to 128K.** The API defaults (8K without
+  thinking, 64K at `high` effort) could cut a large file write off mid-call
+  (2026-12-01).
+- **Swarm workers stream their requests**, so a long max-effort step is no
+  longer bound by a 10-minute whole-response wait; non-streamed generations
+  may now take up to an hour (2026-12-01).
+- **Retries with more patience.** 429 and 503 get 5 attempts, other server
+  and transport errors 3, with 1–60 s jittered backoff and `Retry-After`
+  honoured up to 120 s; on top of that the agent loop resends a step that
+  failed transiently up to 5 more times over about two minutes, shown in the
+  REPL and on the dashboard, instead of ending the run (2026-12-01).
+- **Context budget matches the real window.** The guard uses DeepSeek's
+  1,048,576-token window, warns at 720K, compacts at 786,432 (75%), counts tool
+  output the last usage report has not seen yet, and keeps the original task
+  (or swarm mission) through compaction (2026-12-01).
+- **New keys are checked with the free balance endpoint** instead of a paid
+  completion; a valid key on an empty account is saved with a top-up hint
+  (2026-12-01).
+- The REPL shows a spinner while the model reasons in streaming mode, so long
+  max-effort steps no longer look frozen (2026-12-01).
+- `docs/deepseek-api.md` rewritten against DeepSeek's 2026-12-01
+  documentation: models, request settings, finish reasons, errors and
+  retries, context budget, key handling, and features deliberately not used
+  (2026-12-01).
 
 - **README opens with the ASCII banner in colour.** The TUI's block-letter
   RAPTOR CODE art is drawn cell-for-cell as `assets/banner-ascii.svg` —
@@ -82,6 +148,27 @@ All notable RaptorCode changes will be documented in this file.
 
 ### Fixed
 
+- **`continue` after the REPL's step limit no longer fails with HTTP 400.**
+  The pause added an assistant message without `reasoning_content`, which
+  DeepSeek rejects in thinking mode with tools; nothing is appended now
+  (2026-12-01).
+- **Finish reasons are honoured.** An answer cut off by the output limit is
+  continued, a tool call whose arguments were cut off is not run,
+  `insufficient_system_resource`/`aborted` steps are resent instead of being
+  taken as final answers, and a `content_filter` stop is flagged (2026-12-01).
+- **HTTP 402 explains itself**: an empty DeepSeek balance is reported with the
+  top-up link instead of a bare status code (2026-12-01).
+- **Errors DeepSeek returns inside an HTTP 200 body or stream chunk** are
+  reported (and retried) instead of surfacing as parse failures (2026-12-01).
+- `raptor chat` and the swarm planning commands found the API key only in
+  `DEEPSEEK_API_KEY`; they now also use the key saved by the REPL, like every
+  other command (2026-12-01).
+- An unknown tool name from the model is answered with the list of real
+  tools, and a streamed tool call without a name no longer fails the whole
+  step (2026-12-01).
+- Tool-only assistant turns are sent with `"content": null`, as the API
+  schema requires, and streamed tool calls without an id get a unique one
+  (2026-12-01).
 - **`read_file` reads regular files only.** Directories, FIFOs, and device
   files are refused up front instead of being read whole; at most the cap
   is read, binary content is refused, and the cap cuts cleanly through a

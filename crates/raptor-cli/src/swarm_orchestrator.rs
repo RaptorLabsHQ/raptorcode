@@ -287,8 +287,13 @@ fn run_swarm_agent_worker(config: SwarmWorkerConfig) -> SwarmAgentOutcome {
         outcome.summary = message;
         return outcome;
     };
+    let mut system_prompt = crate::prompts::swarm_role_system_prompt(role);
+    if let Some(instructions) = crate::prompts::project_instructions_section(&working_dir) {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&instructions);
+    }
     let mut history = vec![
-        AgentMessage::system(crate::prompts::swarm_role_system_prompt(role)),
+        AgentMessage::system(system_prompt),
         AgentMessage::user(swarm_mission_message(&config.mission, &config.role)),
     ];
 
@@ -309,8 +314,11 @@ fn run_swarm_agent_worker(config: SwarmWorkerConfig) -> SwarmAgentOutcome {
         model_id: &config.model_id,
         provider: &provider,
         request_options: &config.request_options,
-        // Swarm workers never stream: the dashboard shows status lines, not text.
-        streaming: false,
+        // Workers stream even though the dashboard shows status lines, not
+        // text: a streamed response is bounded by the idle time between chunks,
+        // while a non-streamed one must arrive whole within the client timeout,
+        // which a long max-effort V4 Pro turn can exceed.
+        streaming: true,
         tool_policy: &mut policy,
         tools: &tools,
         working_dir: &mut working_dir,
@@ -415,7 +423,9 @@ impl AgentLoopUi for SwarmAgentUi<'_> {
             }
             AgentLoopEvent::ToolFinished { outcome, .. } => {
                 if let Some((name, Some(path))) = self.in_flight.take() {
-                    if name == "write_file" && outcome == ToolOutcome::Succeeded {
+                    if matches!(name.as_str(), "write_file" | "edit_file")
+                        && outcome == ToolOutcome::Succeeded
+                    {
                         self.files_written += 1;
                         self.send(SwarmUiEvent::AgentFileWritten {
                             agent: self.agent_index,
@@ -425,8 +435,23 @@ impl AgentLoopUi for SwarmAgentUi<'_> {
                 }
                 self.in_flight = None;
             }
-            // Workers do not stream, and narration, step/round boundaries, and
-            // budget notices have no slot on the dashboard.
+            AgentLoopEvent::Retrying {
+                attempt,
+                max_attempts,
+                wait,
+                ..
+            } => {
+                self.send(SwarmUiEvent::AgentStatus {
+                    agent: self.agent_index,
+                    line: format!(
+                        "DeepSeek busy or unreachable; retry {attempt}/{max_attempts} in {}s",
+                        wait.as_secs()
+                    ),
+                    detail: None,
+                });
+            }
+            // Streamed text, narration, step/round boundaries and budget
+            // notices have no slot on the dashboard.
             AgentLoopEvent::ContentDelta(_)
             | AgentLoopEvent::StepFinished
             | AgentLoopEvent::Narration(_)

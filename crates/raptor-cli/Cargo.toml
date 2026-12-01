@@ -18,6 +18,9 @@ raptor-tools.workspace = true
 raptor-tui.workspace = true
 serde_json.workspace = true
 crossterm.workspace = true
+globset.workspace = true
+ignore.workspace = true
+regex.workspace = true
 
 [lib]
 name = "raptor_cli"
