@@ -1,8 +1,13 @@
 [package]
 name = "raptor-git"
+description = "Git worktree lifecycle and supervised merges for RaptorCode, through structured git commands."
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
+categories.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+readme.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true

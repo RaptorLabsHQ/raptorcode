@@ -4,15 +4,17 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT OR Apache-2.0</project_license>
   <name>RaptorCode</name>
-  <summary>Rust-native autonomous AI coding agent CLI</summary>
+  <summary>Open-source autonomous AI coding agent for DeepSeek V4</summary>
   <developer id="dev.raptorlabs">
     <name>RaptorLabs.dev</name>
   </developer>
   <url type="homepage">https://raptorlabs.dev</url>
   <url type="vcs-browser">https://github.com/RaptorLabsHQ/raptorcode</url>
+  <url type="bugtracker">https://github.com/RaptorLabsHQ/raptorcode/issues</url>
+  <url type="contribute">https://github.com/RaptorLabsHQ/raptorcode/blob/main/CONTRIBUTING.md</url>
   <description>
-    <p>RaptorCode is a local-first supervised AI coding terminal from RaptorLabs.dev for building, reviewing, and testing agentic software workflows with developer supervision.</p>
-    <p>It installs the raptor and raptorcode commands for Linux users and supports supervised agentic coding workflows from the terminal.</p>
+    <p>RaptorCode is an open-source, local-first AI coding agent for the terminal. One agent, or a swarm of four specialists working in their own git worktrees, reads, edits, builds and tests your project under a deny-by-default tool policy, using your own DeepSeek API key (DeepSeek V4 Pro or V4.1 Flash).</p>
+    <p>It installs the raptor and raptorcode commands: an interactive REPL, a headless mode for scripts and CI, and supervised review, diff, test and merge commands.</p>
   </description>
   <categories>
     <category>Development</category>

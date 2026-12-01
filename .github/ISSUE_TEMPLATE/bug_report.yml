@@ -1,0 +1,68 @@
+name: Bug report
+description: Something in RaptorCode does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. **Never paste your DeepSeek API key**, `~/.raptor/.credentials`, or other secrets into an issue.
+        For a security vulnerability, use [private vulnerability reporting](https://github.com/RaptorLabsHQ/raptorcode/security/advisories/new) instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. cd into a git repository
+        2. run `raptor run "..."`
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: RaptorCode version
+      description: Output of `raptor --version`, or the commit you built from.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: model
+    attributes:
+      label: DeepSeek model
+      options:
+        - deepseek-v4-pro
+        - deepseek-flash
+        - Not model-related
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did it happen?
+      options:
+        - Interactive REPL (raptor)
+        - Live swarm (/swarm or raptor swarm run)
+        - Headless run (raptor run)
+        - Another command (task, review, diff, test, merge, ...)
+        - Build or install
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant output
+      description: Terminal output or `raptor doctor` output, with anything sensitive removed.
+      render: text

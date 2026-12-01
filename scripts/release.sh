@@ -41,10 +41,14 @@ METAINFO="$ROOT_DIR/packaging/dev.raptorlabs.raptorcode.metainfo.xml"
 CHANGELOG="$ROOT_DIR/CHANGELOG.md"
 README="$ROOT_DIR/README.md"
 
-AUTHOR_NAME="Bob Vasic"
-AUTHOR_EMAIL="17962121+bobvasic@users.noreply.github.com"
-# Co-author trailer; override per session with RELEASE_COAUTHOR.
-COAUTHOR="${RELEASE_COAUTHOR:-Claude Sonnet 4.6 <noreply@anthropic.com>}"
+# Release commit and tag identity: RELEASE_AUTHOR_NAME / RELEASE_AUTHOR_EMAIL
+# (set by auto-release.yml), else the repository's configured git identity. It
+# is applied per command with `git -c`, so the clone's configuration is never
+# rewritten.
+AUTHOR_NAME="${RELEASE_AUTHOR_NAME:-$(git config user.name || true)}"
+AUTHOR_EMAIL="${RELEASE_AUTHOR_EMAIL:-$(git config user.email || true)}"
+# Optional co-author trailer on the release commit (for example the CI bot).
+COAUTHOR="${RELEASE_COAUTHOR:-}"
 
 DRY_RUN=0
 DO_PUSH=1
@@ -202,12 +206,17 @@ RAPTOR_VERSION="$NEW_VERSION" ./scripts/package-deb.sh >/dev/null
 info "built $DEB"
 
 # --- Commit, tag, push -------------------------------------------------------
-git config user.name  "$AUTHOR_NAME"
-git config user.email "$AUTHOR_EMAIL"
+if [[ -z "$AUTHOR_NAME" || -z "$AUTHOR_EMAIL" ]]; then
+  err "no git identity: set RELEASE_AUTHOR_NAME and RELEASE_AUTHOR_EMAIL, or git config user.name and user.email"
+fi
+commit_args=(-m "release: ${TAG}")
+if [[ -n "$COAUTHOR" ]]; then
+  commit_args+=(-m "Co-Authored-By: ${COAUTHOR}")
+fi
 
 git add "$CARGO_TOML" "$ROOT_DIR/Cargo.lock" "$METAINFO" "$CHANGELOG" "$README"
-git commit -m "release: ${TAG}" -m "Co-Authored-By: ${COAUTHOR}"
-git tag -a "$TAG" -m "RaptorCode ${TAG}"
+git -c user.name="$AUTHOR_NAME" -c user.email="$AUTHOR_EMAIL" commit "${commit_args[@]}"
+git -c user.name="$AUTHOR_NAME" -c user.email="$AUTHOR_EMAIL" tag -a "$TAG" -m "RaptorCode ${TAG}"
 info "committed and tagged $TAG locally"
 
 if [[ $DO_PUSH -eq 0 ]]; then

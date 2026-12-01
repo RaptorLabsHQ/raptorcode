@@ -1,8 +1,18 @@
-use raptor_providers::{AgentMessage, AgentMessageRole, CompletionMessage, TokenUsage};
+use raptor_providers::{
+    AgentMessage, AgentMessageRole, CompletionMessage, TokenUsage, DEEPSEEK_CONTEXT_WINDOW_TOKENS,
+};
 
-pub(crate) const DEEPSEEK_CONTEXT_TOKEN_LIMIT: u32 = 1_000_000;
-const DEEPSEEK_CONTEXT_WARNING_TOKENS: u32 = 850_000;
-const DEEPSEEK_CONTEXT_COMPACTION_TOKENS: u32 = 900_000;
+/// DeepSeek V4 Pro and V4.1 Flash share a 1,048,576-token window (prompt plus
+/// output).
+pub(crate) const DEEPSEEK_CONTEXT_TOKEN_LIMIT: u32 = DEEPSEEK_CONTEXT_WINDOW_TOKENS;
+const DEEPSEEK_CONTEXT_WARNING_TOKENS: u32 = 720_000;
+/// Compaction point: 75% of the window (786,432 tokens, the auto-compact point
+/// DeepSeek suggests for coding agents). The rest stays free for the 128K
+/// output budget plus the tool results of the round in flight.
+const DEEPSEEK_CONTEXT_COMPACTION_TOKENS: u32 = 786_432;
+/// Rough bytes-per-token ratio used to estimate tool output that the last
+/// usage report has not counted yet (code and logs run 3–4 bytes a token).
+const ESTIMATED_BYTES_PER_TOKEN: usize = 3;
 pub(crate) const CHAT_COMPACTION_KEEP_MESSAGES: usize = 32;
 pub(crate) const AGENT_COMPACTION_KEEP_MESSAGES: usize = 48;
 
@@ -47,9 +57,13 @@ pub(crate) fn agent_notices(
     usage: Option<&TokenUsage>,
     state: &mut ContextBudgetState,
 ) -> Vec<ContextBudgetNotice> {
-    let Some(total_tokens) = usage.and_then(context_total_tokens) else {
+    let Some(reported_tokens) = usage.and_then(context_total_tokens) else {
         return Vec::new();
     };
+    // The usage covers the request and the assistant reply; the tool results
+    // appended after that reply ride along with the next request, so count
+    // them too or one round of large reads can overshoot the window.
+    let total_tokens = reported_tokens.saturating_add(unreported_tool_tokens(history));
 
     let mut notices = warning_notices(total_tokens, state);
 
@@ -76,6 +90,19 @@ fn warning_notices(total_tokens: u32, state: &mut ContextBudgetState) -> Vec<Con
         total_tokens,
         token_limit: DEEPSEEK_CONTEXT_TOKEN_LIMIT,
     }]
+}
+
+/// Estimated tokens of the tool results after the last assistant message.
+fn unreported_tool_tokens(history: &[AgentMessage]) -> u32 {
+    let bytes: usize = history
+        .iter()
+        .rev()
+        .take_while(|message| message.role != AgentMessageRole::Assistant)
+        .filter(|message| message.role == AgentMessageRole::Tool)
+        .filter_map(|message| message.content.as_deref())
+        .map(str::len)
+        .sum();
+    u32::try_from(bytes / ESTIMATED_BYTES_PER_TOKEN).unwrap_or(u32::MAX)
 }
 
 fn context_total_tokens(usage: &TokenUsage) -> Option<u32> {
@@ -158,17 +185,30 @@ pub(crate) fn compact_agent_history(
             .find(|&index| history[index].role != AgentMessageRole::Tool)
             .unwrap_or(1)
     });
-    let omitted = recent_start.saturating_sub(1);
+    // The first user message is the task (in a swarm worker, the mission). It
+    // is kept so a long tool loop never forgets what it is working on.
+    let pinned_task =
+        (recent_start > 2 && history[1].role == AgentMessageRole::User).then(|| history[1].clone());
+    let omitted_from = if pinned_task.is_some() { 2 } else { 1 };
+    let omitted = recent_start.saturating_sub(omitted_from);
     if omitted == 0 {
         return 0;
     }
 
     state.compacted_turns += omitted;
     state.warned = false;
-    let mut compacted = Vec::with_capacity(AGENT_COMPACTION_KEEP_MESSAGES + 2);
+    let mut compacted = Vec::with_capacity(AGENT_COMPACTION_KEEP_MESSAGES + 3);
     compacted.push(system_message);
+    let kept_task_note = if pinned_task.is_some() {
+        " The first user message (the original task) is kept above; the latest user message below is the current request."
+    } else {
+        ""
+    };
+    if let Some(task) = pinned_task {
+        compacted.push(task);
+    }
     compacted.push(AgentMessage::system(format!(
-            "RaptorCode locally compacted this agent conversation to stay inside DeepSeek's 1M-token context budget. {} older messages were omitted. Continue with the retained recent user, assistant, and tool messages as authoritative context. If missing details are needed, inspect the repository again with tools.",
+            "RaptorCode locally compacted this agent conversation to stay inside DeepSeek's 1M-token context window. {} older messages were omitted.{kept_task_note} Continue with the retained recent user, assistant, and tool messages as authoritative context. If missing details are needed, inspect the repository again with tools.",
             state.compacted_turns
     )));
     compacted.extend(history.drain(recent_start..));
@@ -234,16 +274,58 @@ mod tests {
         assert!(omitted > 0);
         assert_eq!(history[0].role, AgentMessageRole::System);
         assert_eq!(
-            history[1].role,
+            history[1].content.as_deref(),
+            Some("go"),
+            "the original task survives compaction"
+        );
+        assert_eq!(
+            history[2].role,
             AgentMessageRole::System,
             "compaction marker"
         );
         assert_eq!(
-            history[2].role,
+            history[3].role,
             AgentMessageRole::Assistant,
             "retained tail must open at an assistant turn, not an orphaned tool result"
         );
-        assert!(history[2].tool_calls.is_some());
+        assert!(history[3].tool_calls.is_some());
+    }
+
+    #[test]
+    fn agent_notices_count_tool_output_the_usage_has_not_seen_yet() {
+        let mut history = vec![
+            agent_message(AgentMessageRole::System, "system"),
+            agent_message(AgentMessageRole::User, "go"),
+            agent_message(AgentMessageRole::Assistant, "reading"),
+        ];
+        // 300 KB of fresh tool output ≈ 100K tokens on top of the reported usage.
+        let mut result = agent_message(AgentMessageRole::Tool, &"x".repeat(300_000));
+        result.tool_call_id = Some("call_1".to_owned());
+        history.push(result);
+        let usage = TokenUsage {
+            completion_tokens: None,
+            prompt_tokens: None,
+            prompt_cache_hit_tokens: None,
+            prompt_cache_miss_tokens: None,
+            total_tokens: Some(DEEPSEEK_CONTEXT_WARNING_TOKENS - 50_000),
+        };
+        let mut state = ContextBudgetState::default();
+
+        let notices = agent_notices(&mut history, Some(&usage), &mut state);
+
+        assert!(
+            matches!(notices.first(), Some(ContextBudgetNotice::Warning { total_tokens, .. }) if *total_tokens >= DEEPSEEK_CONTEXT_WARNING_TOKENS),
+            "{notices:?}"
+        );
+    }
+
+    // The compaction point must leave room for the 128K output budget.
+    const _: () =
+        assert!(DEEPSEEK_CONTEXT_COMPACTION_TOKENS + 131_072 < DEEPSEEK_CONTEXT_TOKEN_LIMIT);
+
+    #[test]
+    fn budget_matches_the_deepseek_window() {
+        assert_eq!(DEEPSEEK_CONTEXT_TOKEN_LIMIT, 1_048_576);
     }
 
     #[test]

@@ -1,232 +1,237 @@
 # Architecture
 
-Date: 2026-05-26
+Date: 2026-12-01
 Author: Bob Vasic
 Company: RaptorLabs.dev
 
-RaptorCode is an open-source, Rust-native multi-agent coding terminal that runs AI coding agents safely in isolated git worktrees with developer supervision.
+RaptorCode is a local Rust command-line program. It runs coding agents on the
+developer's machine against the DeepSeek API, with the developer's own key,
+and keeps swarm work in git worktrees until the developer reviews and merges
+it. There is no server component.
 
-V1 scope is CLI + TUI + multi-agent orchestrator. V1 is not a full terminal emulator replacement.
+This document describes how the pieces fit together. The crate and module map
+is in [`development.md`](development.md), the security controls in
+[`security.md`](security.md), the user-facing workflows in
+[`task-workflow.md`](task-workflow.md), and the DeepSeek integration in
+[`deepseek-api.md`](deepseek-api.md).
 
-## Architecture Goals
+## Principles
 
-- Keep local developer supervision central to all agent workflows.
-- Isolate agent work by default using git worktrees.
-- Make repository state, agent state, and pending actions visible.
-- Require explicit approval for commits, merges, pushes, and destructive filesystem operations.
-- Prefer minimal Rust modules with clear boundaries.
+- The developer stays in control. Agents execute tools only after consent
+  (the REPL's file-system prompt, or running `raptor run` or
+  `raptor swarm run`), gray-zone actions ask for confirmation, and merging a
+  task worktree needs a typed confirmation.
+- Every tool call goes through one policy, in one agent loop that every path
+  running an agent shares.
+- Swarm agents work in isolated git worktrees; their changes stay uncommitted
+  until the developer keeps them.
+- Model output, repository content and stored metadata are untrusted input.
+- A Cargo workspace of small crates with one-way dependencies; no services.
 
-## Planned Layers
+## Workspace Layers
 
-- CLI: command entry points for automation and scripting.
-- TUI: interactive supervision interface for local development.
-- Orchestrator: agent lifecycle, task routing, worktree assignment, and status tracking.
-- Workspace management: safe creation, inspection, and cleanup of git worktrees.
-- Infrastructure adapters: git, filesystem, process execution, and future agent-provider integrations.
+- `raptor-core`, `raptor-tools` and `raptor-tui` depend on no other workspace
+  crate.
+- `raptor-agent`, `raptor-git` and `raptor-providers` depend on `raptor-core`.
+- `raptor-store` depends on `raptor-core` and `raptor-agent`.
+- `raptor-cli` depends on all of the above.
+- Nothing depends on `raptor-sandbox`.
 
-## V1 Boundaries
+`raptor-cli` sits on top and owns everything that runs: argument parsing, the
+commands, the REPL, the live swarm, the agent loop, the tools and the tool
+policy. The crates below it own one concern each: provider I/O
+(`raptor-providers`), local state (`raptor-store`), git (`raptor-git`), test
+commands (`raptor-tools`), terminal UI (`raptor-tui`), swarm role templates
+and the frozen agent-session model (`raptor-agent`), and shared types and
+validators (`raptor-core`). `raptor-sandbox` is an empty placeholder.
 
-RaptorCode V1 should coordinate coding-agent workflows inside existing developer environments. It should not replace the user's shell, terminal emulator, package manager, editor, or git hosting provider.
+## Execution Paths
 
-## v0.1 Minimal Architecture Lock
+### Interactive REPL (`raptor`)
 
-The v0.1 architecture is intentionally minimal. The active architecture path is:
+With no arguments, in an interactive terminal and without `CI=true`, `raptor`
+shows the startup screen and opens the REPL (`repl.rs`):
 
-```text
-swarm -> DeepSeek -> worktrees -> tests -> diffs -> TUI -> release
-```
+1. It finds the DeepSeek key (`DEEPSEEK_API_KEY`, else
+   `~/.raptor/.credentials`). A found key is checked with a free model
+   listing; a rejected one can be replaced on the spot. Without a key it asks
+   for one, checks it with the free balance endpoint and saves it.
+2. It asks once per session for file-system consent. If the developer
+   declines, the session is chat-only: plain completions, no tools, no swarm.
+3. After consent, each request typed in a git repository launches the live
+   four-agent swarm (below) with the request as the mission. Outside a git
+   repository, or when the swarm cannot start (for example because a run for
+   the same mission text already exists), a single agent answers in the
+   current directory through the shared agent loop, keeping its conversation
+   across requests.
 
-Rules before v0.1:
+Slash commands (`slash_command.rs`) change the session: `/help` (`?`),
+`/swarm <mission>`, `/model` (saved to `~/.raptor/model`), `/effort` (cycles
+low, high, max), `/thinking`, `/stream`, `/json`, `/balance`, `/api`,
+`/clear`, `/exit` (`/quit`).
 
-- Provider abstraction may exist, but only DeepSeek execution is implemented before v0.1.
-- The TUI is a simple Ratatui dashboard only.
-- `raptor swarm` is role-based and worktree-based.
-- Agent roles are limited to the v0.1 demo path.
-- No plugin architecture before v0.1.
-- No policy enforcement expansion before v0.1.
-- No additional model provider implementation before v0.1.
-- No desktop terminal before v0.1.
+### Live Swarm (`raptor swarm run`, `/swarm`, the REPL default)
 
-The launch UX is part of v0.1. Running plain `raptor` shows a premium Raptor Labs / Raptor Code terminal startup screen before the developer prompt becomes ready. The live interactive agent prompt marks the command entry area with a sharp-corner terminal rectangle so the user input target is visually explicit. The launch UX detects whether `DEEPSEEK_API_KEY` exists and directs missing-key users to `https://platform.deepseek.com/api_keys` without printing, prompting for persistence, or storing API keys.
+`swarm_orchestrator.rs` runs one mission with four specialists:
 
-## Current Implementation
+1. The task id is derived from the mission text (a slug plus a stable hash).
+   The run is refused if task or swarm metadata already exists for that id.
+2. `raptor-git` creates the branches `raptor/<task-id>/<role>` and the
+   worktrees `.raptor/worktrees/<task-id>/<role>` for `frontend-agent`,
+   `backend-agent`, `test-agent` and `security-agent`. The worktrees start
+   from the last commit; the run summary says how many uncommitted files in
+   the checkout the agents could not see.
+3. Swarm metadata is written to `.raptor/swarms/<task-id>.toml` with the
+   status `live_implementation_running`.
+4. One worker thread per role starts, 300 ms apart. Each has its own DeepSeek
+   client, a tool policy rooted at its canonicalized worktree, its own context
+   budget, a system prompt made of the role prompt and the project
+   instructions, and the mission as its first message.
+5. Workers send events (status lines, steps, files written, token usage,
+   confirmations, results) over an `mpsc` channel to the ratatui dashboard
+   (`raptor-tui::swarm_dashboard`), which runs on the calling thread. A
+   confirmation travels with a reply channel and appears as a modal; `q` or
+   `Esc` denies pending confirmations and asks every worker to stop at its
+   next step or tool call. A rejected key or an exhausted balance on one
+   worker stops the others.
+6. When all workers are done, each role's outcome
+   (`live_implementation_completed`, `live_implementation_aborted` or
+   `live_implementation_failed`) and the overall status are written to the
+   swarm metadata, and a summary lists each role's files, steps, worktree and
+   final message.
 
-The repository contains a minimal Cargo workspace with crate boundaries for core metadata, task metadata, CLI, git diagnostics, tooling diagnostics, agent orchestration, providers, TUI, sandboxing, and local storage. The implemented CLI router supports `raptor init`, `raptor provider list`, `raptor agent list`, `raptor agent show <id>`, `raptor agent create`, `raptor agent policy`, `raptor chat`, `raptor task`, `raptor swarm`, `raptor swarm implement`, `raptor swarm run`, `raptor review`, `raptor diff`, `raptor test`, `raptor merge`, and `raptor doctor`.
+Changes stay uncommitted in the role worktrees. The developer inspects them
+with `raptor review`, `raptor diff` and `raptor test`, commits what they keep
+inside a role worktree, and merges that role's branch with git.
 
-`raptor provider list` reads safe project configuration and reports registered provider metadata without external requests or model calls. Base `raptor` renders the startup screen; interactive terminals receive the styled banner, non-TTY and `CI=true` output receive a minimal plain line, and `NO_COLOR` disables ANSI color. `raptor tui` opens the simple read-only Ratatui dashboard in interactive terminals and prints a plain dashboard snapshot otherwise. `raptor chat "message"` sends a non-streaming DeepSeek chat completion request using `DEEPSEEK_API_KEY` and prints the assistant response without executing it or writing files. The interactive base `raptor` experience can run as chat-only mode or user-consented agentic mode. Agentic mode supports DeepSeek `/thinking`, `/effort`, `/stream`, `/model`, `/json`, `/api`, and `/balance` controls, sends thinking and reasoning-effort request parameters, streams chat and agent responses, preserves required tool-call reasoning content, executes local file and shell tools after explicit file-system consent, enforces a 100-step loop limit, stops shell command process groups after 120 seconds, and displays cache-hit/miss token usage when DeepSeek returns it. `raptor agent create` persists local read-only agent session metadata under `.raptor/agents/`; `raptor agent list` and `raptor agent show <id>` inspect that persisted state; `raptor agent policy` displays the deny-by-default permission model. `raptor task "description"` validates task input, creates a deterministic isolated git worktree under `.raptor/worktrees/`, and persists task metadata under `.raptor/tasks/`. `raptor swarm "description"` validates task input, creates four role branches and four isolated role worktrees under `.raptor/worktrees/<task-id>/`, persists swarm metadata under `.raptor/swarms/<task-id>.toml`, and, when `DEEPSEEK_API_KEY` is set, calls DeepSeek once per role to write `RAPTOR_PLAN.md` planning artifacts inside each role worktree. If the key is missing, swarm worktree creation still succeeds and metadata records `blocked_missing_deepseek_api_key`. `raptor swarm implement <task-id> <role>` validates one selected role, reads that role's plan, calls DeepSeek once, and writes only `RAPTOR_IMPLEMENTATION_PROPOSAL.md` inside that role worktree. `raptor task list` and `raptor task show <id>` read persisted single-task metadata without modifying files. `raptor task abandon <id>` records abandoned lifecycle state without deleting metadata or worktrees. `raptor task cleanup <id>` validates the stored worktree path and removes only the associated worktree directory after exact typed confirmation. `raptor review <task-id>` and `raptor diff <task-id>` validate stored single-task worktree paths when task metadata exists; otherwise they load swarm metadata and inspect all role worktrees read-only. `raptor review <task-id> <role>` and `raptor diff <task-id> <role>` inspect one validated swarm role worktree. `raptor test <task-id>` validates task or swarm role worktree paths, detects `cargo test`, `npm test`, or `make test` when possible, accepts explicit test commands after `--`, and runs them with structured process arguments inside the validated worktree. `raptor merge <task-id>` performs preflight dry-run checks only. `raptor merge <task-id> --execute` requires typed confirmation, performs supervised local merge execution for committed task branch changes, and records lifecycle state as `merged` or `merge_conflict`. The task and swarm workflows do not launch autonomous coding agents. `raptor init` and `raptor doctor` also perform meaningful work today.
+### Headless Runs (`raptor run`)
 
-## Refactor Quality Baseline
+`headless.rs` runs the single-agent loop without a terminal UI, in the current
+directory, with a tool policy rooted there. Confirmations are answered
+automatically: declined by default, approved with `--yes`. Progress goes to
+stderr and the final answer to stdout; a run that stops at the step limit or
+fails exits non-zero. `--model` and `--effort` override the configured model
+and the default `max` effort.
 
-Date: 2026-06-05
-Author: Bob Vasic
-Company: RaptorLabs.dev
+### Planning, Proposals And Chat
 
-RaptorCode is currently a local Rust CLI application, not a deployed microservices system. The maintainable boundary is the Cargo workspace plus small crate-local modules. Splitting this product into distributed services would add network, deployment, observability, and security burden without a current product requirement.
+`raptor swarm "description"` creates the same four role branches and
+worktrees, then asks DeepSeek once per role for a plan and writes it to
+`RAPTOR_PLAN.md` in that worktree. `raptor swarm implement <task-id> <role>`
+sends one role's plan back and writes the answer to
+`RAPTOR_IMPLEMENTATION_PROPOSAL.md`. `raptor chat "message"` sends a fixed
+system prompt and the message and prints the answer. These paths send plain
+completion requests without tools and never execute model output.
 
-Future refactors should preserve these boundaries:
+### Single-Task Worktrees And Inspection
 
-- Keep `raptor-cli` as the command and terminal orchestration layer.
-- Move pure decision logic out of `raptor-cli/src/lib.rs` into focused private modules before expanding behavior.
-- Keep provider request/response serialization and parsing in `raptor-providers`.
-- Keep filesystem state parsing and persistence in `raptor-store`.
-- Keep git and worktree operations in `raptor-git`.
-- Keep process-safe test command validation in `raptor-tools`.
-- Avoid new dependencies unless they remove real complexity or strengthen security.
+`raptor task`, `raptor review`, `raptor diff`, `raptor test`, `raptor merge`,
+`raptor task abandon` and `raptor task cleanup` involve no model. They create,
+inspect, test, merge and remove worktrees through `raptor-git` and
+`raptor-tools`, with metadata in `raptor-store`. `raptor tui` renders a
+read-only dashboard from the stored task and swarm metadata.
 
-The first cleanup slice extracted DeepSeek context-budget decisions into `raptor-cli::context_budget`. That module owns token totals, warning thresholds, chat compaction, and agent compaction decisions. `raptor-cli/src/lib.rs` now only renders the resulting terminal notices. This is the preferred SOLID direction for upcoming iterations: isolate one reason to change, keep public behavior stable, and add focused tests around the extracted boundary.
+## The Agent Loop
 
-The second cleanup slice (2026-06-12) extracted the interactive agent tool boundary into `raptor-cli::agent_tools`. That module owns the local tool definitions sent to DeepSeek, tool-call execution (`write_file`, `read_file`, `list_directory`, `create_directory`, `change_directory`, `run_command`), tool path resolution, the 120-second shell timeout with Unix process-group termination, and the human-readable tool-call descriptions shown in the spinner. Behavior is unchanged: the per-session consent prompt stays in `raptor-cli/src/lib.rs`, and the extracted functions are crate-private. This module is the single privileged local-execution boundary.
+`agent_loop.rs` is the only place a model's tool calls are executed. Each
+step:
 
-The third cleanup slice (2026-06-12) added `raptor-cli::tool_policy`, a pure-decision module evaluated before every interactive agent tool call. It enforces workspace-scoped file writes with a one-time per-session override prompt, a small hard deny-list for unambiguously destructive shell commands, and confirm-on-prompt handling for gray-zone commands. Decisions are pure and unit-tested; `raptor-cli/src/lib.rs` owns the confirmation prompt and result rendering. See `docs/security.md` for the enforced policy details.
+1. Sends the history and the tool definitions to the provider, streamed or
+   not. A step that fails for a transient reason (network, rate limit,
+   overload, a dropped stream) is sent again after a pause, up to 5 times;
+   nothing from a failed attempt enters the history.
+2. Returns when the model answers with text. An answer cut off by the output
+   limit is continued (up to 3 times in a row).
+3. Otherwise handles each tool call in order: an unknown tool name or
+   arguments cut off by the output limit are reported back without running
+   anything; every other call is evaluated by `ToolPolicy` and is allowed,
+   denied, or put to the developer as a confirmation; allowed calls run in
+   `agent_tools.rs`; every result goes back to the model as a `tool` message.
+4. Applies the context budget (`context_budget.rs`), which warns and then
+   compacts the history while keeping the system prompt and the first user
+   message (the task or mission).
 
-The fourth slice (2026-06-12) made `raptor-cli::prompts` the single owner of every system prompt: callers (`lib.rs`, `task_commands.rs`, `swarm_orchestrator.rs`) request composed prompts from it and append only request context such as the working directory, mission text, and task descriptions. The anti-disclosure directive, output redaction, and compile-time obfuscation that originally shipped with that boundary were removed on 2026-10-31 when RaptorCode became open source; prompts are plain constants now.
+The loop stops after 100 steps (`MAX_STEPS`). Callers differ only in an
+`AgentLoopUi` implementation: `ReplAgentUi` prints to the terminal and asks
+on stdin, `SwarmAgentUi` sends dashboard events and waits on a reply channel
+(and supports cancellation), and `HeadlessUi` logs to stderr and answers
+confirmations from the `--yes` flag. The loop takes `&dyn Provider`, so the
+tests drive it with a scripted provider.
 
-The fifth slice (2026-06-28) extracted interactive slash-command handling into `raptor-cli::slash_command`. That module owns a pure `parse()` that classifies a prompt line into a typed `SlashCommand` (or `None` for a normal prompt) and a `dispatch()` that runs each command's handler against a borrowed `SlashSession` of the live REPL state, returning a `ReplControl` (continue or break). The REPL loop in `lib.rs` previously inlined a `/swarm` prefix check plus a large `match` over the lowercased input; it now constructs the session and acts on the returned control signal only. Classification is unit-tested (case sensitivity, the `/swarm` word boundary, command aliases). Behavior is unchanged.
+## Tools, Policy And Prompts
 
-The sixth slice (2026-06-28) extracted the task and swarm command layer into `raptor-cli::task_commands`. That module owns the non-interactive `raptor task` / `raptor swarm` lifecycle handlers — task create/list/show/abandon/cleanup, swarm create/plan/implement, and the shared review/diff/test/merge handlers (which operate on both plain tasks and swarm tasks) — together with their `render_*` presentation helpers. It is named `task_commands` rather than `swarm_commands` because review/diff/test/merge are task-level operations that dispatch to swarm-aware paths, so "task" is the accurate boundary. Generic display utilities (number/path formatting, diff-section builders) stay in `lib.rs` and are shared via `pub(crate)`; the handlers are re-exported with `pub use task_commands::*` so the `run` dispatch and the test suite keep calling them unqualified. This cut `lib.rs` from roughly 7.0k to 5.5k lines. Behavior is unchanged.
+The ten tools (`read_file`, `edit_file`, `write_file`, `search_files`,
+`find_files`, `update_plan`, `list_directory`, `create_directory`,
+`change_directory`, `run_command`) are defined and executed in
+`agent_tools.rs`. `tool_policy.rs` evaluates every call first: deny by
+default, a write boundary for the file-writing tools, and a shell policy for
+`run_command`. The details and limits are in [`security.md`](security.md).
 
-The seventh slice (2026-06-28) split the remaining `lib.rs` production code into two more modules: `raptor-cli::repl` owns the interactive terminal (the `run_interactive_chat` read-eval-print loop, the tool-executing `run_agent_loop`, the thinking spinner and prompt quote ticker, the prompt input box, local credential storage/consent, and the embedded quote pool), and `raptor-cli::render` owns presentation (the `render_*` result formatters for doctor/provider/agent/chat/token usage plus the shared number/path/diff display utilities). After this slice `lib.rs` is a thin crate root (~940 lines of production code) holding the CLI command types, `parse_args`, the `run`/`run_with_*` dispatch, and the module wiring. As with the earlier slices, each child module re-imports its parent's private `use` aliases with a single `use crate::*`, and the public/`pub(crate)` items are re-exported from the root (`pub use repl::*` / `pub use render::*`) so dispatch and the test suite call them unqualified. `run_interactive_chat` and `render_doctor` keep their public visibility, preserving the crate API. Behavior is unchanged.
-
-## Swarm MVP Boundary
-
-The v0.1 swarm implementation proposal MVP is deliberately limited to metadata, worktree orchestration, planning artifacts, and proposal artifacts.
-
-- `raptor swarm "description"` creates one deterministic task id.
-- Role constants are `frontend-agent`, `backend-agent`, `test-agent`, and `security-agent`.
-- Branches use `raptor/<task-id>/<role>`.
-- Worktrees use `.raptor/worktrees/<task-id>/<role>`.
-- Swarm metadata uses `.raptor/swarms/<task-id>.toml`.
-- Metadata records task description, status, planning status, provider `deepseek`, model `deepseek-v4-pro`, role ids, branches, worktree paths, per-role planning status, per-role plan file paths, per-role implementation status, and per-role proposal file paths.
-- Role templates live in the repository root `templates/` directory.
-- Swarm planning sends only the task description and role template to DeepSeek.
-- Generated plans are written as `RAPTOR_PLAN.md` in each assigned role worktree.
-- `raptor swarm implement <task-id> <role>` sends only the task description, selected role, and selected role plan to DeepSeek.
-- Generated implementation proposals are written as `RAPTOR_IMPLEMENTATION_PROPOSAL.md` in the selected role worktree.
-- Automatic source file modifications inside role worktrees are out of scope for the planning and proposal paths except for `RAPTOR_PLAN.md` and `RAPTOR_IMPLEMENTATION_PROPOSAL.md` artifacts. The supervised live implementation path is documented in the Live Swarm Orchestrator section.
-- Model output is not executed, applied as patches, or used to run commands.
-- `raptor review <task-id>` and `raptor diff <task-id>` fan out across all swarm role worktrees when swarm metadata exists and no single-task metadata exists.
-- `raptor review <task-id> <role>` and `raptor diff <task-id> <role>` inspect one selected swarm role.
-- Review and diff are read-only and do not write files, update metadata, stage changes, commit, merge, push, run tests, or execute model output.
-- `raptor test <task-id>` runs one detected or explicit test command in each validated role worktree for swarm tasks.
-- Test execution does not install dependencies, use a shell, call AI models, execute model output, update metadata, commit, merge, or push.
-- Persisted agent sessions and permission policy remain frozen and are not expanded by the swarm MVP.
-
-## Live Swarm Orchestrator
-
-Date: 2026-06-12
-Author: Bob Vasic
-Company: RaptorLabs.dev
-
-`raptor swarm run "mission"` and the interactive `/swarm <mission>` REPL command (available only after agentic file-system consent) launch the live multi-agent implementation path in `raptor-cli::swarm_orchestrator`:
-
-- One live specialist agent per swarm role (`frontend-agent`, `backend-agent`, `test-agent`, `security-agent`), each on its own `std::thread`, staggered at spawn.
-- Each agent runs the headless tool-executing DeepSeek agent loop inside its own isolated role worktree under `.raptor/worktrees/<task-id>/<role>/`.
-- Each worker owns a `tool_policy::ToolPolicy` rooted at its canonicalized worktree, its own context-budget state, and a 100-step limit.
-- Workers stream spawn/status/step/file-written/usage/finished/failed events over an `mpsc` channel to the live Ratatui dashboard in `raptor-tui::swarm_dashboard`.
-- The dashboard renders a 2x2 grid of specialist panels with phase-colored borders, live status one-liners, current file detail, file/step counters, an activity feed, elapsed time, and aggregated token usage. State updates flow through the pure `apply_swarm_event` reducer (unit tested); `render_swarm_snapshot` provides a plain snapshot for tests and future non-TTY output.
-- Tool policy confirmations round-trip from workers through a reply channel and render as dashboard modals; `q`/`Esc` requests a cooperative stop honored at step and tool-call boundaries and denies queued confirmations.
-- Outcomes are recorded in swarm metadata with the `raptor-core` live-run lifecycle statuses (`live_implementation_running`, `live_implementation_completed`, `live_implementation_aborted`, `live_implementation_failed`).
-- All changes remain uncommitted inside role worktrees; the post-run summary points to `raptor review`, `raptor diff`, `raptor test`, and supervised `raptor merge --execute`.
-
-Swarm agents always run ultrathink (thinking mode plus maximum reasoning effort) with text output, independent of session `/json` or `/effort` settings. Interactive sessions also start with ultrathink defaults; `/thinking` and `/effort` can reduce depth per session. The planning-only `raptor swarm "description"` and proposal-only `raptor swarm implement` paths are unchanged.
+`prompts.rs` holds every system prompt as a plain constant. Callers add only
+context: a platform line, the working directory (REPL and `raptor run`) and
+the project instructions; the task or mission is sent as the first user
+message. The project instructions are the first of `RAPTOR.md`, `AGENTS.md`
+or `CLAUDE.md` found in the agent's working directory or else in the
+enclosing checkout root, capped at 24,000 bytes. Earlier proprietary
+releases obfuscated the prompts and passed output through a redactor; both
+were removed when RaptorCode became open source on 2026-10-31.
 
 ## Provider Boundary
 
-`raptor-providers` owns provider and model metadata in the current foundation. For v0.1, it must grow only enough to execute DeepSeek.
+`raptor-providers` defines the `Provider` trait (`complete`,
+`complete_streaming`, `complete_agent_step`, `complete_agent_step_streaming`,
+`list_models`) and implements it for DeepSeek over its HTTPS API. The built-in
+catalog lists DeepSeek first; its other entries are metadata for
+`raptor provider list` and do not execute. Provider and model ids are
+validated before use. Every command builds its client from the same key
+lookup: `DEEPSEEK_API_KEY`, else the key saved by `raptor` in
+`~/.raptor/.credentials`. Adding a provider means implementing `Provider` and
+lifting the DeepSeek-specific checks and assumptions in `raptor-cli` (see
+[`ROADMAP.md`](../ROADMAP.md)).
 
-- Built-in provider catalog lists DeepSeek first. Other provider boundaries may remain as future metadata but must not receive execution before v0.1.
-- DeepSeek execution uses `POST https://api.deepseek.com/chat/completions`, `GET https://api.deepseek.com/models`, and `GET https://api.deepseek.com/user/balance`.
-- `raptor chat "message"` reads `DEEPSEEK_API_KEY` from the environment and does not read or store API keys from repository files.
-- The request sends only a fixed RaptorCode system prompt and the user-provided chat message.
-- `raptor swarm "description"` sends only a fixed planning system prompt, the task description, and the selected role template.
-- `raptor swarm implement <task-id> <role>` sends only a fixed proposal system prompt, task description, selected role, and selected role `RAPTOR_PLAN.md`.
-- Provider ids and model ids are validated before use.
-- Provider capabilities describe chat, streaming, system prompt, tool call, local, and network requirements.
-- Completion request and response types include thinking mode, reasoning effort, optional `user_id`, assistant content, finish reason, token usage, and context-cache hit/miss usage when DeepSeek returns it.
-- Non-200 responses, authentication failures, rate limits, transport failures, and malformed responses return explicit errors without printing API keys.
-- No API keys or secrets are stored in config. No other provider receives execution before v0.1.
+## Local State
 
-`raptor-store` parses provider configuration from `raptor.toml` using the existing local config boundary. New project configs include:
-
-```toml
-[providers.deepseek]
-enabled = true
+```text
+<repository>/.raptor/
+  tasks/<task-id>.toml          single-task metadata
+  swarms/<task-id>.toml         swarm metadata, one entry per role
+  agents/<agent-id>.toml        records written by `raptor agent create`
+  worktrees/<task-id>/          a single-task worktree
+  worktrees/<task-id>/<role>/   a swarm role worktree
+<repository>/raptor.toml        written by `raptor init` at the repository root;
+                                provider enablement only, never keys
+~/.raptor/.credentials          the saved DeepSeek key (owner-only)
+~/.raptor/model                 the model chosen with /model
 ```
 
-Provider configuration currently records enablement only. It does not contain API keys or secrets.
+`raptor-store` writes metadata atomically (temporary file, sync, rename) and
+rejects unknown statuses when reading: task statuses are `planned`, `merged`,
+`merge_conflict` and `abandoned`; swarm statuses cover planning, proposals and
+live runs. Creating a task or swarm also adds `/.raptor/` to the repository's
+`.git/info/exclude` when no entry exists, so this state stays out of
+`git status` and `git add -A` without changing any tracked file.
 
-## Agent Session Boundary
+## Git Boundary
 
-`raptor-agent` owns local agent session state and permission policy models in this foundation.
+`raptor-git` runs git with structured arguments, never through a shell. It
+validates task ids, branch names and stored worktree paths against the
+expected locations before any git command or file operation. Merges run
+`git merge --no-edit` from the main checkout after preflight checks, and
+cleanup deletes a validated task worktree with filesystem calls and then runs
+`git worktree prune`.
 
-- Agent ids are validated before lookup.
-- Sessions model role, lifecycle state, execution mode, optional task binding, optional provider/model metadata, timestamps, messages, events, audit summaries, and audit entries.
-- The default execution mode is `read_only`.
-- Read-only mode does not allow file modification, shell execution, or model calls.
-- Session metadata is persisted under `.raptor/agents/<agent-id>.toml`.
-- Agent creation is metadata-only and refuses duplicate deterministic session ids.
-- `raptor agent policy` exposes the current deny-by-default policy: manual approval, repository-root-only file-read modeling, denied file write, denied shell execution, denied network, denied model execution, and denied dangerous commands.
+## Boundaries To Keep
 
-No agent session is executed yet. Persisted sessions are local runtime metadata only; they do not trigger model calls, shell commands, network requests, source file writes, or autonomous loops.
+- `raptor-cli` owns commands and terminal orchestration; pure decisions
+  (policy, context budget, slash-command parsing) stay in small modules with
+  their own tests.
+- Provider request and response handling stays in `raptor-providers`,
+  persisted state in `raptor-store`, git in `raptor-git`, test-command
+  validation in `raptor-tools`, rendering in `raptor-tui`.
+- Tool calls execute only through `agent_loop` and `ToolPolicy`.
+- New dependencies need a clear reason; see [`development.md`](development.md).
 
-Persisted agent sessions and permission policy were implemented early in commit `483135d7e8e8d25de726874eaddfaa7338f77fe0`. They are frozen until after v0.1 and must not expand into advanced memory, policy enforcement hooks, or an enterprise policy engine before launch.
+## Open Question
 
-## Task Workflow Boundaries
-
-- `raptor-core`: owns task identifiers, the `TaskStatus` and `SwarmStatus` lifecycle enums, swarm roles, task metadata, worktree information models, and the shared identifier validators and key/value codec every crate uses before an id or value reaches the filesystem.
-- `raptor-cli`: routes CLI commands and coordinates task setup, swarm setup, DeepSeek planning, supervised implementation proposal generation, role-aware review/diff inspection, supervised test execution, lifecycle, merge, and cleanup workflows.
-- `raptor-git`: inspects repository roots, validates worktree and branch names, creates single-task and swarm role git worktrees, performs read-only worktree review and diff inspection, executes supervised local merges, and removes validated task worktree directories.
-- `raptor-store`: persists local RaptorCode config, reads provider configuration, reads or writes task metadata, writes and updates swarm metadata, records lifecycle status transitions using the existing `.raptor/tasks/*.toml` format, and persists agent session metadata under `.raptor/agents/*.toml`; organized as one module per store (`task`, `swarm`, `agent`, `config`) over shared `atomic_io`, `toml_codec`, and `paths` helpers.
-- `raptor-providers`: owns provider ids, model ids, capability metadata, completion request/response shapes, and the `Provider` trait that DeepSeek implements (catalog entries are metadata only and do not implement it).
-- `raptor-agent`: owns read-only local session state, lifecycle models, task binding metadata, messages, events, audit entry structures, the permission policy foundation, and v0.1 role planning prompt construction.
-- `raptor-tools`: owns local tooling diagnostics plus safe test command detection, validation, execution, and captured output structures.
-- `raptor-tui`: owns centralized brand color tokens, startup banner rendering, dashboard state rendering, and the simple read-only Ratatui dashboard loop.
-
-The current task and swarm workflows are intentionally local and supervised. Task creation, swarm creation, proposal generation, inspection, and test execution prepare or inspect isolated work but do not start background agents, modify application source files automatically, commit changes, or push to remotes. The swarm planning path writes only `RAPTOR_PLAN.md` files, and the implementation proposal path writes only `RAPTOR_IMPLEMENTATION_PROPOSAL.md`. Review and diff inspect task or swarm role worktrees read-only. Test execution runs only detected or developer-supplied test commands inside validated worktrees. Model output is treated as untrusted text for developer review. The current provider execution paths are limited to `raptor chat "message"`, planning-only `raptor swarm "description"`, and proposal-only `raptor swarm implement <task-id> <role>` with DeepSeek. They do not feed model output into tools, shell commands, or source-file patch application. The current agent foundation is persistence plus frozen policy modeling only. Merge execution is available only through the explicit `--execute` path after preflight and exact typed confirmation.
-
-## Merge Boundary
-
-`raptor merge <task-id>` currently implements preflight dry-run checks only. `raptor merge <task-id> --execute` reuses those checks, prints `MERGE <task-id>`, reads typed confirmation from stdin, performs a local git merge from the task branch into the target branch, and updates task lifecycle status. The merge boundary remains split into preflight, confirmation, execution, and metadata status update phases.
-
-- `raptor-cli`: parses `raptor merge <task-id>` and `raptor merge <task-id> --execute`, coordinates preflight output, and requires typed confirmation before merge execution can continue.
-- `raptor-store`: loads existing task metadata from `.raptor/tasks/<task-id>.toml` and records `merged` or `merge_conflict` status transitions.
-- `raptor-git`: validates the stored worktree path, inspects main repository cleanliness, inspects task worktree changes, detects unresolved conflicts, and performs the final local merge only after confirmation.
-- `raptor-core`: owns task ids and task status concepts used by creation, merge status updates, abandonment, and cleanup safety checks.
-
-The first merge version must remain local and supervised. It must not auto-merge, force merge, auto-resolve conflicts, delete worktrees, push remotes, run AI agents, or install dependencies.
-
-## Cleanup Boundary
-
-`raptor task cleanup <task-id>` is intentionally narrower than repository cleanup or branch cleanup.
-
-- `raptor-cli`: prints the cleanup plan, requires exact `CLEANUP <task-id>` confirmation, and reports what was retained.
-- `raptor-store`: loads existing task metadata; cleanup does not delete metadata in V1.
-- `raptor-git`: validates the stored worktree path under `.raptor/worktrees/<task-id>`, deletes only that directory through filesystem APIs, then runs `git worktree prune` in the repository root so the stale `.git/worktrees` registration is removed with it.
-
-Cleanup refuses unsafe task ids, unsafe stored paths, missing worktrees, and statuses other than `merged`, `completed`, or `abandoned`. It does not delete branches, push remotes, run tests, execute task metadata commands, or call AI models.
-
-## Architecture Review 2026-10-02
-
-Date: 2026-10-02
-Author: Bob Vasic
-Company: RaptorLabs.dev
-
-A full-workspace review of layering, SOLID, clean code, dependencies, tests, and robustness is recorded in `docs/architecture-review-2026-10-02.md`. It confirms the crate boundaries above, fixes eight concrete defects (tool-policy wrapper bypass, `run_command` pipe deadlock, compaction orphaning tool messages, credentials file mode, and four smaller robustness items), and lays out the next refactor slices in order: `From` impls for `CliError`, shared validators and a module split for `raptor-store`, typed lifecycle enums, completing the `Provider` trait, one shared agent loop with fake-provider tests, explicit imports, and the ratatui/crossterm upgrade. Each slice follows the rule established above: isolate one reason to change, keep public behavior stable, add focused tests, no new abstraction layers or dependencies.
-
-## Review Slices Delivered 2026-10-02
-
-Date: 2026-10-02
-Author: Bob Vasic
-Company: RaptorLabs.dev
-
-The refactor slices recommended by the review were delivered the same day on `refactor/review-slices`, one commit per slice, behavior preserved (every pre-existing test unchanged except for the tests that moved with their code):
-
-- **One agent loop.** `raptor-cli::agent_loop` is the single policy-gated tool-calling cycle (model step → `ToolPolicy` → execute → tool message → context budget, 100-step limit). The REPL's `ReplAgentUi` (spinner, stream redactor, stdin confirmation) and the swarm worker's `SwarmAgentUi` (dashboard events, reply-channel confirmation, cancel flag, file counter) implement the small `AgentLoopUi` hook trait; the two duplicated loops are gone. The loop takes `&dyn Provider` and is covered by nine tests with a scripted provider.
-- **Provider trait completed.** `raptor_providers::Provider` now carries `complete`, `complete_streaming`, `complete_agent_step`, `complete_agent_step_streaming`, and `list_models` with `&mut dyn FnMut` callbacks (object-safe). `ProviderDefinition` is catalog metadata with inherent accessors and no longer implements the trait. A second backend is one `impl Provider`.
-- **Typed lifecycle.** `raptor_core::SwarmStatus` (ten states), `TaskStatus::parse`, `SwarmAgentRole::parse`, and `raptor_providers::AgentMessageRole` replace persisted and compared strings; the stores reject unknown statuses at read time, and the phantom `completed` task status is gone. `AgentMessage::{system,user,assistant,tool}` replace the five-field literals.
-- **Shared validators and codec.** `raptor_core::{is_safe_hyphen_name, is_safe_model_id, stable_hash_hex, escape_kv_string, unescape_kv_string}` and `TaskId::parse` are the one copy of the rules that `raptor-agent`, `raptor-git`, `raptor-providers`, and `raptor-store` previously each carried.
-- **Store modules.** `raptor-store` is `atomic_io`, `toml_codec`, `paths`, `config`, `task`, `swarm`, `agent`, and `tests`, with `lib.rs` holding the constants and re-exports; the public API is unchanged.
-- **Explicit imports.** `repl`, `task_commands`, and `render` import what they use; `lib.rs` re-exports exactly the public command handlers (`render_doctor`, `run_interactive_chat`, the twelve task/swarm commands) and converts every lower-layer error through `From` impls instead of 79 `map_err` closures. The CLI integration tests live in `src/tests.rs`.
-- **Dependencies and CI.** ratatui 0.30 and crossterm 0.29 (the unmaintained `paste` advisory ignore is gone), `rust-version = "1.88"` with an `msrv` CI job that builds it, `--locked` on every CI cargo invocation, and every GitHub Action pinned to a verified commit SHA.
-
-Still open from the review: F9 (wire or remove the frozen `raptor-agent` session model and the empty `raptor-sandbox` crate) is an open product decision.
+Open question: wire up or remove the frozen raptor-agent session model and the
+empty raptor-sandbox crate.

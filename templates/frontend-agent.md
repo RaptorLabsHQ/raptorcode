@@ -16,6 +16,6 @@ Constraints:
 - Planning only.
 - Do not claim that files were modified.
 - Do not execute commands.
-- Do not propose Phase 2 platform features.
+- Stay within the scope of the requested task.
 - Do not propose generic "vibecoding" visual patterns, gradient-heavy buttons, decorative gradient blobs, noisy glassmorphism, or low-contrast novelty effects unless the task explicitly asks for that style.
 - Prefer restrained color systems, clear typography hierarchy, practical spacing, simple states, and durable component patterns.

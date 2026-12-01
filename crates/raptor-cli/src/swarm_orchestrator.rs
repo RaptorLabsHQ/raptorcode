@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use raptor_core::{SwarmAgentRole, SwarmStatus, TaskId};
 use raptor_git::create_swarm_worktrees;
-use raptor_providers::{AgentMessage, DeepSeekProvider, DeepSeekRequestOptions, ModelId};
+use raptor_providers::{
+    AgentMessage, DeepSeekProvider, DeepSeekRequestOptions, ModelId, ProviderError,
+};
 use raptor_store::{persist_swarm_metadata, update_swarm_metadata};
 use raptor_tui::{run_swarm_dashboard, SwarmDashboardState, SwarmUiEvent};
 
@@ -106,6 +108,11 @@ pub(crate) fn run_live_swarm(
         )));
     }
 
+    // Role worktrees start from the last commit; say so when the developer
+    // has changes the agents will not see.
+    let unseen_changes = raptor_git::uncommitted_changes(&repository_root)
+        .map(|paths| paths.len())
+        .unwrap_or(0);
     let plan = create_swarm_worktrees(&repository_root, &task_id)?;
     let mut metadata = crate::task_commands::swarm_metadata_from_plan(&plan, &mission);
     metadata.status = SwarmStatus::LiveRunning;
@@ -216,7 +223,20 @@ pub(crate) fn run_live_swarm(
         )));
     }
 
-    Ok(render_live_swarm_summary(task_id.as_str(), &outcomes))
+    let mut summary = render_live_swarm_summary(task_id.as_str(), &outcomes);
+    if unseen_changes > 0 {
+        summary.push_str(&uncommitted_changes_note(unseen_changes));
+    }
+    Ok(summary)
+}
+
+/// Tells the developer that the agents worked from the last commit, without
+/// the changes still uncommitted in their checkout.
+fn uncommitted_changes_note(count: usize) -> String {
+    let noun = if count == 1 { "file" } else { "files" };
+    format!(
+        "\nNote: {count} {noun} with uncommitted changes in your checkout were not visible to the agents — role worktrees start from the last commit. Commit first if the mission depends on them.\n"
+    )
 }
 
 fn render_live_swarm_summary(task_id: &str, outcomes: &[SwarmAgentOutcome]) -> String {
@@ -242,7 +262,7 @@ fn render_live_swarm_summary(task_id: &str, outcomes: &[SwarmAgentOutcome]) -> S
         }
     }
     output.push_str(&format!(
-        "\nAll changes are uncommitted inside the role worktrees for your review.\nNext: raptor review {task_id} [role] · raptor diff {task_id} [role] · raptor test {task_id}\nThen commit inside a role worktree and run: raptor merge {task_id} --execute\n"
+        "\nAll changes are uncommitted inside the role worktrees for your review.\nNext: raptor review {task_id} [role] · raptor diff {task_id} [role] · raptor test {task_id}\nTo keep a role's work, commit inside its worktree, then merge its branch from your checkout: git merge raptor/{task_id}/<role>\n"
     ));
     output
 }
@@ -287,8 +307,13 @@ fn run_swarm_agent_worker(config: SwarmWorkerConfig) -> SwarmAgentOutcome {
         outcome.summary = message;
         return outcome;
     };
+    let mut system_prompt = crate::prompts::swarm_role_system_prompt(role);
+    if let Some(instructions) = crate::prompts::project_instructions_section(&working_dir) {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&instructions);
+    }
     let mut history = vec![
-        AgentMessage::system(crate::prompts::swarm_role_system_prompt(role)),
+        AgentMessage::system(system_prompt),
         AgentMessage::user(swarm_mission_message(&config.mission, &config.role)),
     ];
 
@@ -309,8 +334,11 @@ fn run_swarm_agent_worker(config: SwarmWorkerConfig) -> SwarmAgentOutcome {
         model_id: &config.model_id,
         provider: &provider,
         request_options: &config.request_options,
-        // Swarm workers never stream: the dashboard shows status lines, not text.
-        streaming: false,
+        // Workers stream even though the dashboard shows status lines, not
+        // text: a streamed response is bounded by the idle time between chunks,
+        // while a non-streamed one must arrive whole within the client timeout,
+        // which a long max-effort V4 Pro turn can exceed.
+        streaming: true,
         tool_policy: &mut policy,
         tools: &tools,
         working_dir: &mut working_dir,
@@ -348,6 +376,15 @@ fn run_swarm_agent_worker(config: SwarmWorkerConfig) -> SwarmAgentOutcome {
             return finish_aborted(config.agent_index, &config.events, outcome);
         }
         Err(error) => {
+            // An exhausted balance or a rejected key fails every agent the
+            // same way: stop the others now instead of letting each one run
+            // into it (and its retries) separately.
+            if matches!(
+                error,
+                ProviderError::InsufficientBalance(_) | ProviderError::AuthenticationFailed(_)
+            ) {
+                config.cancel.store(true, Ordering::Relaxed);
+            }
             let message = format!("agent error: {error}");
             let _ = config.events.send(SwarmUiEvent::AgentFailed {
                 agent: config.agent_index,
@@ -415,7 +452,9 @@ impl AgentLoopUi for SwarmAgentUi<'_> {
             }
             AgentLoopEvent::ToolFinished { outcome, .. } => {
                 if let Some((name, Some(path))) = self.in_flight.take() {
-                    if name == "write_file" && outcome == ToolOutcome::Succeeded {
+                    if matches!(name.as_str(), "write_file" | "edit_file")
+                        && outcome == ToolOutcome::Succeeded
+                    {
                         self.files_written += 1;
                         self.send(SwarmUiEvent::AgentFileWritten {
                             agent: self.agent_index,
@@ -425,8 +464,23 @@ impl AgentLoopUi for SwarmAgentUi<'_> {
                 }
                 self.in_flight = None;
             }
-            // Workers do not stream, and narration, step/round boundaries, and
-            // budget notices have no slot on the dashboard.
+            AgentLoopEvent::Retrying {
+                attempt,
+                max_attempts,
+                wait,
+                ..
+            } => {
+                self.send(SwarmUiEvent::AgentStatus {
+                    agent: self.agent_index,
+                    line: format!(
+                        "DeepSeek busy or unreachable; retry {attempt}/{max_attempts} in {}s",
+                        wait.as_secs()
+                    ),
+                    detail: None,
+                });
+            }
+            // Streamed text, narration, step/round boundaries and budget
+            // notices have no slot on the dashboard.
             AgentLoopEvent::ContentDelta(_)
             | AgentLoopEvent::StepFinished
             | AgentLoopEvent::Narration(_)
@@ -468,6 +522,12 @@ fn finish_aborted(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uncommitted_changes_note_counts_files() {
+        assert!(uncommitted_changes_note(1).contains("1 file with uncommitted changes"));
+        assert!(uncommitted_changes_note(3).contains("3 files with uncommitted changes"));
+    }
 
     #[test]
     fn mission_message_names_role_and_mission() {

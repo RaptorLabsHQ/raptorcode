@@ -1,8 +1,13 @@
 [package]
 name = "raptor-cli"
+description = "RaptorCode: an open-source autonomous coding agent for DeepSeek V4 (the raptor command)."
 authors.workspace = true
 edition.workspace = true
 license.workspace = true
+categories.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+readme.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
@@ -18,6 +23,9 @@ raptor-tools.workspace = true
 raptor-tui.workspace = true
 serde_json.workspace = true
 crossterm.workspace = true
+globset.workspace = true
+ignore.workspace = true
+regex.workspace = true
 
 [lib]
 name = "raptor_cli"

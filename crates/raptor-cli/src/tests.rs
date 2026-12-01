@@ -1015,12 +1015,17 @@ fn agent_context_compaction_starts_from_user_boundary() {
 
     assert!(omitted > 0);
     assert_eq!(history.first().unwrap().role, AgentMessageRole::System);
-    assert!(history[1]
+    assert_eq!(
+        history[1].content.as_deref(),
+        Some("user 0"),
+        "the first user message (the task) is pinned"
+    );
+    assert!(history[2]
         .content
         .as_deref()
         .unwrap()
         .contains("locally compacted"));
-    assert_eq!(history[2].role, AgentMessageRole::User);
+    assert_eq!(history[3].role, AgentMessageRole::User);
     assert_eq!(history.last().unwrap().content.as_deref(), Some("tool 59"));
 }
 
@@ -3295,4 +3300,61 @@ fn cleanup_allows_abandoned_task() {
     assert!(output.contains("Cleanup result: completed"));
     assert!(!worktree_path.exists());
     assert!(task_metadata_path(&test_dir.path, &task_id).exists());
+}
+
+#[test]
+fn model_choice_prefers_env_then_saved_then_default_and_maps_legacy_names() {
+    use crate::resolve_model_choice;
+
+    assert_eq!(resolve_model_choice(None, None).as_str(), "deepseek-v4-pro");
+    assert_eq!(
+        resolve_model_choice(None, Some("deepseek-flash")).as_str(),
+        "deepseek-flash"
+    );
+    assert_eq!(
+        resolve_model_choice(Some("deepseek-v4-pro"), Some("deepseek-flash")).as_str(),
+        "deepseek-v4-pro"
+    );
+    assert_eq!(
+        resolve_model_choice(Some("deepseek-v4-flash"), None).as_str(),
+        "deepseek-flash"
+    );
+    // Blank or unsafe values fall through to the next source.
+    assert_eq!(
+        resolve_model_choice(Some("   "), Some("deepseek-flash")).as_str(),
+        "deepseek-flash"
+    );
+    assert_eq!(
+        resolve_model_choice(Some("bad model id!"), None).as_str(),
+        "deepseek-v4-pro"
+    );
+}
+
+#[test]
+fn run_command_parses_into_headless_options() {
+    let command = parse_args(["run", "--yes", "--effort", "low", "fix", "it"]).unwrap();
+    match command {
+        CliCommand::Run(options) => {
+            assert!(options.auto_approve);
+            assert_eq!(options.task, "fix it");
+        }
+        other => panic!("expected run, got {other:?}"),
+    }
+    assert!(parse_args(["run"]).is_err());
+}
+
+#[test]
+fn model_display_names_cover_current_and_legacy_ids() {
+    assert_eq!(
+        format_model_display_name("deepseek-v4-pro"),
+        "DeepSeek V4 Pro"
+    );
+    assert_eq!(
+        format_model_display_name("deepseek-flash"),
+        "DeepSeek V4.1 Flash"
+    );
+    assert_eq!(
+        format_model_display_name("deepseek-v4-flash"),
+        "DeepSeek V4.1 Flash"
+    );
 }

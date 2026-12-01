@@ -42,8 +42,24 @@ done
 
 install -m 0644 "$ROOT_DIR/README.md" "$PACKAGE_ROOT/usr/share/doc/$PACKAGE_NAME/README.md"
 install -m 0644 "$ROOT_DIR/CHANGELOG.md" "$PACKAGE_ROOT/usr/share/doc/$PACKAGE_NAME/CHANGELOG.md"
-install -m 0644 "$ROOT_DIR/LICENSE" "$PACKAGE_ROOT/usr/share/doc/$PACKAGE_NAME/LICENSE"
+install -m 0644 "$ROOT_DIR/LICENSE-MIT" "$PACKAGE_ROOT/usr/share/doc/$PACKAGE_NAME/LICENSE-MIT"
+install -m 0644 "$ROOT_DIR/LICENSE-APACHE" "$PACKAGE_ROOT/usr/share/doc/$PACKAGE_NAME/LICENSE-APACHE"
 install -m 0644 "$ROOT_DIR/THIRD-PARTY-NOTICES.md" "$PACKAGE_ROOT/usr/share/doc/$PACKAGE_NAME/THIRD-PARTY-NOTICES.md"
+
+# Machine-readable copyright file (DEP-5), as Debian tooling expects.
+cat >"$PACKAGE_ROOT/usr/share/doc/$PACKAGE_NAME/copyright" <<'COPYRIGHT'
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: RaptorCode
+Source: https://github.com/RaptorLabsHQ/raptorcode
+
+Files: *
+Copyright: 2026 Bob Vasic
+License: MIT or Apache-2.0
+ The full license texts are installed next to this file as LICENSE-MIT and
+ LICENSE-APACHE. Third-party components keep their own permissive licenses;
+ see THIRD-PARTY-NOTICES.md.
+COPYRIGHT
+chmod 0644 "$PACKAGE_ROOT/usr/share/doc/$PACKAGE_NAME/copyright"
 install -m 0644 "$ROOT_DIR/assets/raptorcode-icon.svg" "$PACKAGE_ROOT/usr/share/icons/hicolor/scalable/apps/dev.raptorlabs.raptorcode.svg"
 install -m 0644 "$ROOT_DIR/packaging/dev.raptorlabs.raptorcode.metainfo.xml" "$PACKAGE_ROOT/usr/share/metainfo/dev.raptorlabs.raptorcode.metainfo.xml"
 
@@ -60,9 +76,10 @@ Depends: libc6 (>= 2.31), ca-certificates, git
 Installed-Size: $INSTALLED_SIZE
 Homepage: https://raptorlabs.dev
 Vcs-Git: https://github.com/RaptorLabsHQ/raptorcode.git
-Description: Rust-native autonomous AI coding agent CLI
- RaptorCode is a local-first supervised AI coding terminal from RaptorLabs.dev.
- It installs the raptor and raptorcode commands for Linux users.
+Description: Open-source autonomous AI coding agent for DeepSeek V4
+ RaptorCode is a local-first, supervised AI coding terminal: one agent or a
+ four-specialist swarm working in git worktrees, with your own DeepSeek key.
+ It installs the raptor and raptorcode commands.
 CONTROL
 
 dpkg-deb --build --root-owner-group "$PACKAGE_ROOT" "$OUTPUT_FILE"

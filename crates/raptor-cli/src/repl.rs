@@ -15,7 +15,7 @@ use std::time::Duration;
 use raptor_providers::{
     AgentMessage, AgentMessageRole, CompletionMessage, CompletionRequest, DeepSeekProvider,
     DeepSeekReasoningEffort, DeepSeekRequestOptions, Provider, ProviderError, TokenUsage,
-    DEEPSEEK_API_KEY_ENV, DEEPSEEK_API_KEY_URL,
+    DEEPSEEK_API_KEY_ENV, DEEPSEEK_API_KEY_URL, DEEPSEEK_TOP_UP_URL,
 };
 use raptor_tui::{
     prompt_input_cursor_column, prompt_input_field_width, render_prompt_input_box,
@@ -28,8 +28,8 @@ use crate::context_budget::{self, ContextBudgetState};
 use crate::render::{display_number, render_context_usage};
 use crate::tool_policy::{self, ConfirmationKind, ToolPolicy};
 use crate::{
-    agent_system_message, chat_system_prompt, format_model_display_name, interactive_select,
-    pick_latest_model, slash_command, swarm_orchestrator, CliError, MenuItem, C_BOLD, C_CYAN,
+    agent_system_message, chat_system_prompt, configured_model_id, format_model_display_name,
+    interactive_select, slash_command, swarm_orchestrator, CliError, MenuItem, C_BOLD, C_CYAN,
     C_DIM, C_GREEN, C_GREEN_BOLD, C_RED, C_RED_BOLD, C_RESET, C_YELLOW_BOLD,
 };
 
@@ -37,11 +37,14 @@ pub fn run_interactive_chat(
     current_dir: &Path,
     startup_options: &StartupBannerOptions,
 ) -> Result<(), CliError> {
-    // Resolve latest DeepSeek model for the banner if we have a saved key. The
-    // probe doubles as a free key check: an explicit auth rejection here means
-    // the saved/env key is stale, and we surface that at startup instead of
+    // The banner names the model this session will use (RAPTOR_MODEL, the
+    // saved /model choice, or DeepSeek V4 Pro). With a saved key, a free model
+    // listing doubles as a key check: an explicit auth rejection means the
+    // saved/env key is stale, and we surface that at startup instead of
     // letting the first real request die on it later.
+    let mut model_id = configured_model_id();
     let mut banner_options = startup_options.clone();
+    banner_options.model_name = Some(format_model_display_name(model_id.as_str()));
     let mut saved_key_rejected = false;
     if let Some(saved_key) = resolve_deepseek_api_key() {
         if let Ok(temp_provider) = DeepSeekProvider::new(saved_key) {
@@ -49,18 +52,12 @@ pub fn run_interactive_chat(
             thread::spawn(move || {
                 let _ = tx.send(temp_provider.list_models());
             });
-            match rx.recv_timeout(Duration::from_secs(3)) {
-                Ok(Ok(models)) => {
-                    if let Some(best) = pick_latest_model(&models) {
-                        banner_options.model_name = Some(format_model_display_name(&best));
-                    }
-                }
-                Ok(Err(ProviderError::MissingApiKey | ProviderError::AuthenticationFailed(_))) => {
-                    saved_key_rejected = true;
-                }
-                // Timeouts and transport errors say nothing about the key.
-                _ => {}
+            if let Ok(Err(ProviderError::MissingApiKey | ProviderError::AuthenticationFailed(_))) =
+                rx.recv_timeout(Duration::from_secs(3))
+            {
+                saved_key_rejected = true;
             }
+            // Timeouts and transport errors say nothing about the key.
         }
     }
     print!("{}", render_startup_banner(&banner_options));
@@ -104,10 +101,6 @@ pub fn run_interactive_chat(
         println!("  {C_DIM}Chat mode active.{C_RESET}  No files will be modified.");
     }
 
-    let mut model_id = provider
-        .default_model()
-        .cloned()
-        .ok_or_else(|| CliError::new("DeepSeek provider has no default model"))?;
     // Ultrathink defaults: thinking mode enabled (provider default) and maximum
     // reasoning effort from session start in both chat and agentic mode.
     // /thinking and /effort remain available to back off.
@@ -259,10 +252,12 @@ pub fn run_interactive_chat(
                         );
                     }
                     Ok(agent_loop::AgentLoopEnd::StepLimit) => {
-                        // Recorded as an assistant turn so "continue" resumes
-                        // the conversation naturally.
+                        // Nothing is appended: the history already ends with a
+                        // complete tool round, so the developer's next message
+                        // ("continue") follows it directly. A made-up assistant
+                        // turn would carry no reasoning_content, which DeepSeek
+                        // rejects (HTTP 400) in thinking mode with tools.
                         println!("{STEP_LIMIT_MESSAGE}\n");
-                        agent_history.push(AgentMessage::assistant(STEP_LIMIT_MESSAGE));
                     }
                     // The REPL never raises the cancel signal; only swarm workers do.
                     Ok(agent_loop::AgentLoopEnd::Cancelled) => {}
@@ -659,27 +654,25 @@ impl BoxedLineEditor {
 }
 
 pub(crate) fn test_deepseek_connection(provider: &DeepSeekProvider) -> Result<(), CliError> {
-    let model_id = provider
-        .default_model()
-        .cloned()
-        .ok_or_else(|| CliError::new("DeepSeek provider has no default model"))?;
-    let request = CompletionRequest::new(
-        provider.id().clone(),
-        model_id,
-        vec![
-            CompletionMessage::system("You are a connection test assistant."),
-            CompletionMessage::user("Reply with only the single word: ready"),
-        ],
-    );
-    provider
-        .complete(request)
-        .map(|_| ())
-        .map_err(|error| match error {
-            ProviderError::MissingApiKey | ProviderError::AuthenticationFailed(_) => {
-                CliError::new("API key is invalid or not authorized. Please check your key at https://platform.deepseek.com/api_keys")
+    // The balance endpoint checks the key without spending tokens or waiting
+    // on a generation, and a valid key on an empty account is still accepted
+    // (with a top-up hint) instead of being rejected by a 402.
+    match provider.get_user_balance() {
+        Ok(balance) => {
+            if !balance.is_available {
+                println!(
+                    "  {C_YELLOW_BOLD}!{C_RESET}  {C_DIM}The key works, but the DeepSeek account has no usable balance yet. Top up at {DEEPSEEK_TOP_UP_URL}{C_RESET}"
+                );
             }
-            other => CliError::new(format!("connection test failed: {other}")),
-        })
+            Ok(())
+        }
+        Err(ProviderError::MissingApiKey | ProviderError::AuthenticationFailed(_)) => {
+            Err(CliError::new(format!(
+                "API key is invalid or not authorized. Please check your key at {DEEPSEEK_API_KEY_URL}"
+            )))
+        }
+        Err(other) => Err(CliError::new(format!("connection test failed: {other}"))),
+    }
 }
 
 /// Walks the provider menu for a fresh DeepSeek key, tests it, persists it, and
@@ -923,9 +916,34 @@ fn user_credentials_path() -> Option<PathBuf> {
     user_raptor_dir().map(|dir| dir.join(".credentials"))
 }
 
+/// `~/.raptor/model`: the model last chosen with `/model`, one id per file.
+fn saved_model_path() -> Option<PathBuf> {
+    user_raptor_dir().map(|dir| dir.join("model"))
+}
+
+/// The model saved by `/model`, if any.
+pub(crate) fn read_saved_model() -> Option<String> {
+    let text = std::fs::read_to_string(saved_model_path()?).ok()?;
+    let model = text.trim();
+    (!model.is_empty()).then(|| model.to_owned())
+}
+
+/// Remembers the `/model` choice for later sessions and commands.
+pub(crate) fn save_model_choice(model_id: &str) -> Result<(), CliError> {
+    let path = saved_model_path().ok_or_else(|| {
+        CliError::new("cannot determine the home directory to save the model choice")
+    })?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|error| CliError::new(format!("{}: {error}", dir.display())))?;
+    }
+    std::fs::write(&path, format!("{model_id}\n"))
+        .map_err(|error| CliError::new(format!("{}: {error}", path.display())))
+}
+
 pub(crate) fn render_interactive_help() -> String {
     format!(
-        "\n{C_BOLD}RaptorCode commands:{C_RESET}\n  /help or ?   Show this help\n  /swarm <mission>  Launch the live four-specialist agent swarm\n  /clear       Clear conversation history\n  /api         Change or view API key\n  /model       Select AI model\n  /thinking    Toggle DeepSeek thinking mode on/off\n  /effort      Toggle DeepSeek reasoning effort high/max\n  /stream      Toggle streaming responses\n  /json        Toggle DeepSeek JSON output mode\n  /balance     Show DeepSeek account balance\n  /exit        Exit\n  /quit        Exit\n\nJust type your coding request and press Enter.\n\n"
+        "\n{C_BOLD}RaptorCode commands:{C_RESET}\n  /help or ?   Show this help\n  /swarm <mission>  Launch the live four-specialist agent swarm\n  /clear       Clear conversation history\n  /api         Change or view API key\n  /model       Select the DeepSeek model (V4 Pro or V4.1 Flash; saved as your default)\n  /thinking    Toggle DeepSeek thinking mode on/off\n  /effort      Cycle DeepSeek reasoning effort low/high/max\n  /stream      Toggle streaming responses\n  /json        Toggle DeepSeek JSON output mode\n  /balance     Show DeepSeek account balance\n  /exit        Exit\n  /quit        Exit\n\nJust type your coding request and press Enter.\n\n"
     )
 }
 
@@ -995,7 +1013,7 @@ pub(crate) fn hacking_quotes() -> &'static [String] {
 fn random_quote() -> &'static str {
     let quotes = hacking_quotes();
     if quotes.is_empty() {
-        return "The best way to predict the future is to invent it";
+        return "The best way to predict the future is to invent it. — Alan Kay";
     }
     &quotes[random_quote_index(quotes.len())]
 }
@@ -1018,7 +1036,7 @@ fn random_quote_index(len: usize) -> usize {
 pub(crate) fn swarm_quote_pool() -> Vec<String> {
     let quotes = hacking_quotes();
     if quotes.is_empty() {
-        return vec!["The best way to predict the future is to invent it".to_owned()];
+        return vec!["The best way to predict the future is to invent it. — Alan Kay".to_owned()];
     }
     let start = random_quote_index(quotes.len());
     quotes[start..]
@@ -1134,15 +1152,30 @@ impl agent_loop::AgentLoopUi for ReplAgentUi {
                 if self.streaming {
                     print!("  {C_DIM}Streaming agent response...{C_RESET}\n\n");
                     std::io::stdout().flush().ok();
-                } else {
-                    self.spinner = Some(Spinner::start("Thinking..."));
                 }
+                // Until the first answer text arrives the model is reasoning,
+                // which at max effort can take minutes: keep a spinner up so
+                // the terminal never looks frozen.
+                self.spinner = Some(Spinner::start("Thinking..."));
             }
             AgentLoopEvent::ContentDelta(text) => {
                 if self.streaming {
+                    self.stop_spinner();
                     print!("{text}");
                     std::io::stdout().flush().ok();
                 }
+            }
+            AgentLoopEvent::Retrying {
+                attempt,
+                max_attempts,
+                reason,
+                wait,
+            } => {
+                self.stop_spinner();
+                println!(
+                    "\n  {C_YELLOW_BOLD}⟳{C_RESET} {C_DIM}{reason} — retrying {attempt}/{max_attempts} in {}s{C_RESET}",
+                    wait.as_secs()
+                );
             }
             AgentLoopEvent::StepFinished => {
                 if self.streaming {
@@ -1159,7 +1192,19 @@ impl agent_loop::AgentLoopUi for ReplAgentUi {
                     println!("  {C_DIM}{line}{C_RESET}");
                 }
             }
-            AgentLoopEvent::ToolStarted { action, .. } => {
+            AgentLoopEvent::ToolStarted { action, call } => {
+                if call.name == "update_plan" {
+                    if let Ok(plan) = serde_json::from_str::<serde_json::Value>(&call.arguments)
+                        .map_err(|error| error.to_string())
+                        .and_then(|args| crate::agent_tools::render_plan(&args))
+                    {
+                        for line in plan.lines() {
+                            println!("  {C_CYAN}{line}{C_RESET}");
+                        }
+                        std::io::stdout().flush().ok();
+                        return;
+                    }
+                }
                 println!("  {C_DIM}→ {action}{C_RESET}");
                 std::io::stdout().flush().ok();
             }

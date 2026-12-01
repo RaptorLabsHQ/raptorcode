@@ -42,9 +42,9 @@ use crate::render::{
 };
 use crate::repl::resolve_deepseek_api_key;
 use crate::{
-    ci_environment_enabled, format_model_display_name, prompts, swarm_orchestrator, CliError,
-    RAPTOR_IMPLEMENTATION_PROPOSAL_FILE_NAME, RAPTOR_PLAN_FILE_NAME, SWARM_MODEL_ID,
-    SWARM_PROVIDER_DISPLAY, SWARM_PROVIDER_ID,
+    ci_environment_enabled, configured_model_id, format_model_display_name, prompts,
+    swarm_orchestrator, CliError, RAPTOR_IMPLEMENTATION_PROPOSAL_FILE_NAME, RAPTOR_PLAN_FILE_NAME,
+    SWARM_MODEL_ID, SWARM_PROVIDER_DISPLAY, SWARM_PROVIDER_ID,
 };
 
 pub fn create_task(current_dir: &Path, description: &str) -> Result<String, CliError> {
@@ -145,17 +145,21 @@ pub(crate) fn create_swarm_with_planning_source(
     let metadata_path = persist_swarm_metadata(repository_root.path(), &metadata)?;
 
     match planning_source {
-        SwarmPlanningSource::Environment => match DeepSeekProvider::from_env() {
-            Ok(provider) => plan_swarm_agents(
-                &repository_root,
-                &task_id,
-                trimmed_description,
-                &mut metadata,
-                &provider,
-            )?,
-            Err(ProviderError::MissingApiKey) => mark_swarm_planning_missing_api_key(&mut metadata),
-            Err(error) => mark_swarm_planning_failed(&mut metadata, Some(error.to_string())),
-        },
+        SwarmPlanningSource::Environment => {
+            match crate::deepseek_provider_from_saved_or_env_key() {
+                Ok(provider) => plan_swarm_agents(
+                    &repository_root,
+                    &task_id,
+                    trimmed_description,
+                    &mut metadata,
+                    &provider,
+                )?,
+                Err(ProviderError::MissingApiKey) => {
+                    mark_swarm_planning_missing_api_key(&mut metadata)
+                }
+                Err(error) => mark_swarm_planning_failed(&mut metadata, Some(error.to_string())),
+            }
+        }
         SwarmPlanningSource::MissingDeepSeekApiKey => {
             mark_swarm_planning_missing_api_key(&mut metadata)
         }
@@ -192,11 +196,10 @@ pub(crate) fn cmd_swarm_run(current_dir: &Path, description: &str) -> Result<Str
             "DeepSeek API key required. Set {DEEPSEEK_API_KEY_ENV} or run `raptor` once to save a key. Get one: {DEEPSEEK_API_KEY_URL}"
         ))
     })?;
-    let provider = DeepSeekProvider::new(&api_key)?;
-    let model_id = provider
-        .default_model()
-        .cloned()
-        .ok_or_else(|| CliError::new("DeepSeek provider has no default model"))?;
+    // Validates the key's shape before the dashboard starts; each worker
+    // builds its own client from the same key.
+    DeepSeekProvider::new(&api_key)?;
+    let model_id = configured_model_id();
 
     swarm_orchestrator::run_live_swarm(
         current_dir,
@@ -216,6 +219,7 @@ pub(crate) fn swarm_metadata_from_plan(
     plan: &SwarmWorktreePlan,
     description: &str,
 ) -> SwarmMetadata {
+    let model = configured_model_id().as_str().to_owned();
     let agents = plan
         .agents
         .iter()
@@ -223,7 +227,7 @@ pub(crate) fn swarm_metadata_from_plan(
             agent_id: format!("{}-{}", plan.task_id, agent.role),
             branch: agent.branch_name.clone(),
             implementation_status: None,
-            model: Some(SWARM_MODEL_ID.to_owned()),
+            model: Some(model.clone()),
             plan_file_path: None,
             planning_status: Some(SwarmStatus::PendingModelExecution),
             proposal_file_path: None,
@@ -239,7 +243,7 @@ pub(crate) fn swarm_metadata_from_plan(
         created_at: None,
         description: description.to_owned(),
         id: plan.task_id.clone(),
-        model: SWARM_MODEL_ID.to_owned(),
+        model,
         planning_status: Some(SwarmStatus::PendingModelExecution),
         provider: SWARM_PROVIDER_ID.to_owned(),
         status: SwarmStatus::PendingModelExecution,
@@ -255,15 +259,10 @@ fn plan_swarm_agents(
     provider: &dyn Provider,
 ) -> Result<(), CliError> {
     if provider.id().as_str() != SWARM_PROVIDER_ID {
-        return Err(CliError::new(
-            "only the DeepSeek provider is implemented before v0.1",
-        ));
+        return Err(CliError::new("only the DeepSeek provider is implemented"));
     }
 
-    let model_id = provider
-        .default_model()
-        .cloned()
-        .ok_or_else(|| CliError::new("DeepSeek provider has no default model configured"))?;
+    let model_id = configured_model_id();
     let mut failed_roles = Vec::new();
 
     for agent in &mut metadata.agents {
@@ -340,7 +339,7 @@ fn mark_swarm_planning_missing_api_key(metadata: &mut SwarmMetadata) {
         agent.planning_status = Some(SwarmStatus::BlockedMissingDeepseekApiKey);
         agent.plan_file_path = None;
         agent.provider = Some(SWARM_PROVIDER_ID.to_owned());
-        agent.model = Some(SWARM_MODEL_ID.to_owned());
+        agent.model = Some(configured_model_id().as_str().to_owned());
     }
 }
 
@@ -353,7 +352,7 @@ fn mark_swarm_planning_failed(metadata: &mut SwarmMetadata, _detail: Option<Stri
         agent.planning_status = Some(SwarmStatus::PlanningFailed);
         agent.plan_file_path = None;
         agent.provider = Some(SWARM_PROVIDER_ID.to_owned());
-        agent.model = Some(SWARM_MODEL_ID.to_owned());
+        agent.model = Some(configured_model_id().as_str().to_owned());
     }
 }
 
@@ -482,35 +481,37 @@ pub(crate) fn implement_swarm_role_with_source(
     }
 
     match implementation_source {
-        SwarmImplementationSource::Environment => match DeepSeekProvider::from_env() {
-            Ok(provider) => generate_swarm_implementation_proposal(
-                repository_root.path(),
-                task_id,
-                role,
-                &mut metadata,
-                agent_index,
-                &provider,
-            ),
-            Err(ProviderError::MissingApiKey) => {
-                mark_swarm_role_implementation_missing_api_key(
+        SwarmImplementationSource::Environment => {
+            match crate::deepseek_provider_from_saved_or_env_key() {
+                Ok(provider) => generate_swarm_implementation_proposal(
                     repository_root.path(),
+                    task_id,
+                    role,
                     &mut metadata,
                     agent_index,
-                )?;
-                Ok(render_swarm_implementation_blocked(
-                    &metadata,
-                    &metadata.agents[agent_index],
-                ))
+                    &provider,
+                ),
+                Err(ProviderError::MissingApiKey) => {
+                    mark_swarm_role_implementation_missing_api_key(
+                        repository_root.path(),
+                        &mut metadata,
+                        agent_index,
+                    )?;
+                    Ok(render_swarm_implementation_blocked(
+                        &metadata,
+                        &metadata.agents[agent_index],
+                    ))
+                }
+                Err(error) => {
+                    mark_swarm_role_implementation_failed(
+                        repository_root.path(),
+                        &mut metadata,
+                        agent_index,
+                    )?;
+                    Err(CliError::new(error.to_string()))
+                }
             }
-            Err(error) => {
-                mark_swarm_role_implementation_failed(
-                    repository_root.path(),
-                    &mut metadata,
-                    agent_index,
-                )?;
-                Err(CliError::new(error.to_string()))
-            }
-        },
+        }
         SwarmImplementationSource::MissingDeepSeekApiKey => {
             mark_swarm_role_implementation_missing_api_key(
                 repository_root.path(),
@@ -542,9 +543,7 @@ fn generate_swarm_implementation_proposal(
     provider: &dyn Provider,
 ) -> Result<String, CliError> {
     if provider.id().as_str() != SWARM_PROVIDER_ID {
-        return Err(CliError::new(
-            "only the DeepSeek provider is implemented before v0.1",
-        ));
+        return Err(CliError::new("only the DeepSeek provider is implemented"));
     }
 
     let agent = metadata.agents[agent_index].clone();
@@ -568,10 +567,7 @@ fn generate_swarm_implementation_proposal(
 
     let plan_content = fs::read_to_string(&plan_file_path)
         .map_err(|source| CliError::new(format!("{}: {source}", plan_file_path.display())))?;
-    let model_id = provider
-        .default_model()
-        .cloned()
-        .ok_or_else(|| CliError::new("DeepSeek provider has no default model configured"))?;
+    let model_id = configured_model_id();
     let prompt = build_swarm_implementation_prompt(&metadata.description, role, &plan_content);
     let request = CompletionRequest::new(
         provider.id().clone(),
@@ -634,7 +630,7 @@ fn mark_swarm_role_implementation_missing_api_key(
     {
         let agent = &mut metadata.agents[agent_index];
         agent.implementation_status = Some(SwarmStatus::BlockedMissingDeepseekApiKey);
-        agent.model = Some(SWARM_MODEL_ID.to_owned());
+        agent.model = Some(configured_model_id().as_str().to_owned());
         agent.proposal_file_path = None;
         agent.provider = Some(SWARM_PROVIDER_ID.to_owned());
         agent.status = SwarmStatus::BlockedMissingDeepseekApiKey;
@@ -653,7 +649,7 @@ fn mark_swarm_role_implementation_failed(
     {
         let agent = &mut metadata.agents[agent_index];
         agent.implementation_status = Some(SwarmStatus::Failed);
-        agent.model = Some(SWARM_MODEL_ID.to_owned());
+        agent.model = Some(configured_model_id().as_str().to_owned());
         agent.proposal_file_path = None;
         agent.provider = Some(SWARM_PROVIDER_ID.to_owned());
         agent.status = SwarmStatus::Failed;
@@ -670,7 +666,7 @@ fn build_swarm_implementation_prompt(
     plan_content: &str,
 ) -> String {
     format!(
-        "RaptorCode v0.1 supervised implementation proposal request\n\nTask description:\n{}\n\nSelected role: {role}\n\nRole planning artifact:\n{}\n\nReturn a concise Markdown implementation proposal. Include recommended files to inspect or modify, manual next steps, risks, and any patch-like content only as text. Do not ask RaptorCode to apply patches. Do not execute commands. Do not modify files. Do not include repository contents beyond the plan above. Do not propose Phase 2 features.",
+        "RaptorCode supervised implementation proposal request\n\nTask description:\n{}\n\nSelected role: {role}\n\nRole planning artifact:\n{}\n\nReturn a concise Markdown implementation proposal. Include recommended files to inspect or modify, manual next steps, risks, and any patch-like content only as text. Do not ask RaptorCode to apply patches. Do not execute commands. Do not modify files. Do not include repository contents beyond the plan above. Stay within the scope of the requested task.",
         task_description.trim(),
         plan_content.trim()
     )

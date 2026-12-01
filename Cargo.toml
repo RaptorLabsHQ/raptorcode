@@ -13,12 +13,18 @@ members = [
 resolver = "2"
 
 [workspace.package]
-authors = ["RaptorLabs.dev"]
+authors = ["Bob Vasic", "RaptorCode contributors"]
+categories = ["command-line-utilities", "development-tools"]
 edition = "2021"
+homepage = "https://raptorlabs.dev"
+keywords = ["ai", "agent", "coding-agent", "deepseek", "cli"]
 # Dual-licensed: see LICENSE-MIT and LICENSE-APACHE.
 license = "MIT OR Apache-2.0"
-# Hard guard: never publish RaptorCode source crates to a public registry.
+# The crates are not published to crates.io: install from source
+# (`cargo install --git https://github.com/RaptorLabsHQ/raptorcode raptor-cli`)
+# or from a release build. Remove this once crates.io publishing is set up.
 publish = false
+readme = "README.md"
 repository = "https://github.com/RaptorLabsHQ/raptorcode"
 rust-version = "1.88"
 version = "0.6.5"
@@ -34,17 +40,21 @@ raptor-store = { path = "crates/raptor-store" }
 raptor-tools = { path = "crates/raptor-tools" }
 raptor-tui = { path = "crates/raptor-tui" }
 crossterm = "0.29"
+# Content search and file globbing for the agent's search_files / find_files
+# tools (the ripgrep libraries: .gitignore-aware walking, regex, globs).
+globset = "0.4"
+ignore = "0.4"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
+regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# Release profile hardening. These raise the cost of reverse engineering the
-# shipped binary (symbol/debug stripping, aggressive cross-crate inlining) while
-# preserving runtime behavior. NOTE: panic strategy is intentionally left as the
-# default "unwind" — the live swarm runs each specialist on its own thread and
-# relies on unwinding to isolate a worker panic from the whole process; setting
-# panic = "abort" would tear down every worker on a single panic.
+# Release profile: small, fast binaries (symbols stripped, fat LTO, one codegen
+# unit). The panic strategy is intentionally left as the default "unwind": the
+# live swarm runs each specialist on its own thread and relies on unwinding to
+# isolate a worker panic from the whole process; panic = "abort" would tear
+# down every worker on a single panic.
 [profile.release]
 strip = "symbols"
 lto = true
@@ -56,4 +66,9 @@ debug = false
 # clippy.toml. Applied by `cargo clippy` (a no-op under rustc/build/test).
 [workspace.lints.clippy]
 unwrap_used = "deny"
+
+# Safe Rust only (CONTRIBUTING.md); a crate that needs `unsafe` must lift this
+# explicitly, with the justification in review.
+[workspace.lints.rust]
+unsafe_code = "forbid"
 

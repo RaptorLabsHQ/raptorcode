@@ -9,6 +9,7 @@ use std::path::Path;
 mod agent_loop;
 mod agent_tools;
 mod context_budget;
+mod headless;
 mod prompts;
 mod render;
 mod repl;
@@ -30,8 +31,9 @@ use raptor_agent::{AgentId, AgentRole, AgentSession, PermissionPolicy};
 use raptor_core::{project_description, version};
 use raptor_git::{inspect_repository_root, GitError};
 use raptor_providers::{
-    AgentMessage, CompletionMessage, CompletionRequest, DeepSeekProvider, ModelId, Provider,
-    ProviderCatalog, ProviderConfiguration, ProviderError, ProviderId, DEEPSEEK_API_KEY_URL,
+    canonical_deepseek_model_id, deepseek_model_display_name, AgentMessage, CompletionMessage,
+    CompletionRequest, DeepSeekProvider, ModelId, Provider, ProviderCatalog, ProviderConfiguration,
+    ProviderError, ProviderId, DEEPSEEK_API_KEY_URL, DEEPSEEK_DEFAULT_MODEL,
 };
 use raptor_store::{
     init_project_config, list_agent_sessions, list_swarm_metadata, list_task_metadata,
@@ -68,6 +70,8 @@ pub enum CliCommand {
         role: Option<String>,
         task_id: String,
     },
+    /// `raptor run [--yes] [--model <id>] [--effort <level>] "<task>"`.
+    Run(headless::RunOptions),
     Swarm {
         description: String,
     },
@@ -131,7 +135,39 @@ pub struct CliError {
 
 const SWARM_PROVIDER_ID: &str = "deepseek";
 const SWARM_PROVIDER_DISPLAY: &str = "DeepSeek";
-const SWARM_MODEL_ID: &str = "deepseek-v4-pro";
+/// Model label for swarm records written before a model was recorded.
+const SWARM_MODEL_ID: &str = DEEPSEEK_DEFAULT_MODEL;
+
+/// Environment variable that selects the DeepSeek model for every command
+/// (`deepseek-v4-pro` or `deepseek-flash`). It overrides the model saved with
+/// `/model` in the REPL.
+pub const RAPTOR_MODEL_ENV: &str = "RAPTOR_MODEL";
+
+/// The DeepSeek model every command uses: `RAPTOR_MODEL` when set, else the
+/// model last chosen with `/model`, else DeepSeek V4 Pro. Retired names such
+/// as `deepseek-v4-flash` map to the current API names.
+pub(crate) fn configured_model_id() -> ModelId {
+    // The crate's tests run whole commands; keep them independent of the
+    // developer's environment and saved choice.
+    if cfg!(test) {
+        return resolve_model_choice(None, None);
+    }
+    let from_env = std::env::var(RAPTOR_MODEL_ENV).ok();
+    let saved = crate::repl::read_saved_model();
+    resolve_model_choice(from_env.as_deref(), saved.as_deref())
+}
+
+/// The first usable model id among the environment value and the saved
+/// choice, canonicalised; the default model when neither is usable.
+pub(crate) fn resolve_model_choice(from_env: Option<&str>, saved: Option<&str>) -> ModelId {
+    [from_env, saved]
+        .into_iter()
+        .flatten()
+        .map(canonical_deepseek_model_id)
+        .filter(|id| !id.is_empty())
+        .find_map(|id| ModelId::new(id).ok())
+        .unwrap_or_else(|| ModelId::new(DEEPSEEK_DEFAULT_MODEL).expect("default model id is valid"))
+}
 const RAPTOR_PLAN_FILE_NAME: &str = "RAPTOR_PLAN.md";
 const RAPTOR_IMPLEMENTATION_PROPOSAL_FILE_NAME: &str = "RAPTOR_IMPLEMENTATION_PROPOSAL.md";
 
@@ -328,6 +364,7 @@ where
         [arg, message @ ..] if arg == "chat" => Ok(CliCommand::Chat {
             message: message.join(" "),
         }),
+        [arg, rest @ ..] if arg == "run" => Ok(CliCommand::Run(headless::parse_run_args(rest)?)),
         [arg] if arg == "provider" => Err(CliError::new("provider command is required")),
         [arg, subcommand] if arg == "provider" && subcommand == "list" => {
             Ok(CliCommand::Provider(ProviderCommand::List))
@@ -568,6 +605,7 @@ where
             implement_swarm_role(current_dir, &task_id, &role)
         }
         CliCommand::SwarmRun { description } => cmd_swarm_run(current_dir, &description),
+        CliCommand::Run(options) => headless::run_headless(current_dir, &options),
         CliCommand::Task(TaskCommand::Abandon { id }) => abandon_task(current_dir, &id),
         CliCommand::Task(TaskCommand::Cleanup { id }) => {
             cleanup_task(current_dir, &id, confirmation_input)
@@ -612,6 +650,9 @@ pub fn startup_banner_options(
 }
 
 pub(crate) fn format_model_display_name(id: &str) -> String {
+    if let Some(known) = deepseek_model_display_name(id) {
+        return known.to_owned();
+    }
     let stripped = id.strip_prefix("deepseek-").unwrap_or(id);
     let parts: Vec<String> = stripped
         .split('-')
@@ -628,37 +669,6 @@ pub(crate) fn format_model_display_name(id: &str) -> String {
         })
         .collect();
     format!("DeepSeek {}", parts.join(" "))
-}
-
-fn pick_latest_model(models: &[String]) -> Option<String> {
-    models
-        .iter()
-        .filter(|m| m.starts_with("deepseek"))
-        .max_by_key(|m| {
-            let ver = m
-                .find("-v")
-                .and_then(|p| {
-                    m[p + 2..]
-                        .split('-')
-                        .next()
-                        .and_then(|s| s.parse::<i32>().ok())
-                })
-                .unwrap_or(0)
-                * 100;
-            let tier = if m.contains("pro") {
-                20
-            } else if m.contains("reasoner") {
-                15
-            } else if m.contains("chat") {
-                10
-            } else if m.contains("flash") {
-                5
-            } else {
-                1
-            };
-            ver + tier
-        })
-        .cloned()
 }
 
 pub fn runtime_startup_banner_options(
@@ -682,7 +692,7 @@ pub fn dashboard_state(current_dir: &Path) -> DashboardState {
     let mut state = DashboardState::empty(version(), current_dir);
     state.deepseek_api_key_present = crate::repl::resolve_deepseek_api_key().is_some();
     state.provider_name = SWARM_PROVIDER_DISPLAY.to_owned();
-    state.model_name = SWARM_MODEL_ID.to_owned();
+    state.model_name = configured_model_id().as_str().to_owned();
     state.test_status = Some("not recorded".to_owned());
 
     if let Ok(repository_root) = inspect_repository_root(current_dir) {
@@ -759,7 +769,7 @@ pub fn render_version() -> String {
 
 pub fn render_help() -> String {
     format!(
-        "raptor {}\n\n{}\n\nUsage:\n  raptor\n  raptor --version\n  raptor init\n  raptor tui\n  raptor provider list\n  raptor agent list\n  raptor agent show <id>\n  raptor agent create --role <role> [--task <task-id>] [--provider <provider-id>] [--model <model-id>]\n  raptor agent policy\n  raptor chat \"message\"\n  raptor task \"task description\"\n  raptor task list\n  raptor task show <id>\n  raptor task abandon <id>\n  raptor task cleanup <id>\n  raptor swarm \"task description\"\n  raptor swarm implement <task-id> <role>\n  raptor swarm run \"mission description\"\n  raptor review <task-id> [role]\n  raptor diff <task-id> [role]\n  raptor test <task-id> [-- <command>]\n  raptor merge <task-id>\n  raptor merge <task-id> --execute\n  raptor doctor\n",
+        "raptor {}\n\n{}\n\nUsage:\n  raptor\n  raptor --version\n  raptor init\n  raptor tui\n  raptor provider list\n  raptor agent list\n  raptor agent show <id>\n  raptor agent create --role <role> [--task <task-id>] [--provider <provider-id>] [--model <model-id>]\n  raptor agent policy\n  raptor chat \"message\"\n  raptor run [--yes] [--model <id>] [--effort low|high|max] \"task\"\n  raptor task \"task description\"\n  raptor task list\n  raptor task show <id>\n  raptor task abandon <id>\n  raptor task cleanup <id>\n  raptor swarm \"task description\"\n  raptor swarm implement <task-id> <role>\n  raptor swarm run \"mission description\"\n  raptor review <task-id> [role]\n  raptor diff <task-id> [role]\n  raptor test <task-id> [-- <command>]\n  raptor merge <task-id>\n  raptor merge <task-id> --execute\n  raptor doctor\n",
         version(),
         project_description()
     )
@@ -809,9 +819,26 @@ pub fn list_providers(current_dir: &Path) -> Result<String, CliError> {
 }
 
 pub fn chat(message: &str) -> Result<String, CliError> {
-    let provider = DeepSeekProvider::from_env()?;
+    let provider = deepseek_provider_from_saved_or_env_key()?;
 
     chat_with_provider(message, &provider)
+}
+
+/// A DeepSeek client keyed the way the REPL finds its key: `DEEPSEEK_API_KEY`
+/// first, then the key saved in `~/.raptor/.credentials`. Every command uses
+/// it, so a key entered once in the REPL also serves `raptor chat` and the
+/// swarm planning commands.
+pub(crate) fn deepseek_provider_from_saved_or_env_key() -> Result<DeepSeekProvider, ProviderError> {
+    let key = if cfg!(test) {
+        // The crate's tests must never pick up a developer's saved key and
+        // spend it on a real API call.
+        std::env::var(raptor_providers::DEEPSEEK_API_KEY_ENV)
+            .ok()
+            .filter(|key| !key.trim().is_empty())
+    } else {
+        crate::repl::resolve_deepseek_api_key()
+    };
+    DeepSeekProvider::new(key.ok_or(ProviderError::MissingApiKey)?)
 }
 
 pub fn chat_with_provider(message: &str, provider: &dyn Provider) -> Result<String, CliError> {
@@ -822,15 +849,10 @@ pub fn chat_with_provider(message: &str, provider: &dyn Provider) -> Result<Stri
     }
 
     if provider.id().as_str() != "deepseek" {
-        return Err(CliError::new(
-            "only the DeepSeek provider is implemented before v0.1",
-        ));
+        return Err(CliError::new("only the DeepSeek provider is implemented"));
     }
 
-    let model_id = provider
-        .default_model()
-        .cloned()
-        .ok_or_else(|| CliError::new("DeepSeek provider has no default model configured"))?;
+    let model_id = configured_model_id();
     let request = CompletionRequest::new(
         provider.id().clone(),
         model_id,
@@ -849,7 +871,11 @@ pub(crate) fn chat_system_prompt(json_mode: bool) -> String {
 }
 
 pub(crate) fn agent_system_message(current_dir: &Path, json_mode: bool) -> AgentMessage {
-    let content = prompts::agent_system_prompt(&current_dir.display().to_string(), json_mode);
+    let mut content = prompts::agent_system_prompt(&current_dir.display().to_string(), json_mode);
+    if let Some(instructions) = prompts::project_instructions_section(current_dir) {
+        content.push_str("\n\n");
+        content.push_str(&instructions);
+    }
 
     AgentMessage::system(content)
 }

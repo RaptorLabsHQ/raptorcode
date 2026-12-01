@@ -401,7 +401,7 @@ fn draw_dashboard(frame: &mut Frame<'_>, state: &DashboardState) {
         .collect::<Vec<_>>();
     let agents = List::new(agents).block(
         Block::default()
-            .title(" v0.1 Agents ")
+            .title(" Agents ")
             .borders(Borders::ALL)
             .border_style(Style::default().fg(Color::DarkGray)),
     );
