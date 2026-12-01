@@ -39,6 +39,14 @@ All notable RaptorCode changes will be documented in this file.
   workers and `raptor run` (2026-12-01).
 - **`low` reasoning effort.** `/effort` cycles low → high → max and keeps the
   conversation (2026-12-01).
+- **`.raptor/` stays out of git on its own.** Creating a task or swarm lists
+  `/.raptor/` in the repository's `.git/info/exclude` (local to the clone; no
+  tracked file changes), so worktrees and metadata never show up in
+  `git status` or `git add -A` (2026-12-01).
+- **Community files**: `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1),
+  `SUPPORT.md`, `.github/CODEOWNERS`, issue forms that warn against pasting
+  API keys, a pull request template, and a vulnerability scope in
+  `SECURITY.md` (2026-12-01).
 
 ### Changed
 
@@ -54,6 +62,12 @@ All notable RaptorCode changes will be documented in this file.
 - **Requests set `max_tokens` to 128K.** The API defaults (8K without
   thinking, 64K at `high` effort) could cut a large file write off mid-call
   (2026-12-01).
+- **A balance or key failure stops the whole swarm**: when one agent hits HTTP
+  402 or 401/403, the others stop instead of each running into it; steps
+  DeepSeek interrupts are announced before they are resent (2026-12-01).
+- **Planning and proposal prompts are scoped to the user's task** instead of
+  RaptorCode's own early "Phase 2" non-goals, and the dashboard drops its
+  "v0.1" label (2026-12-01).
 - **Swarm workers stream their requests**, so a long max-effort step is no
   longer bound by a 10-minute whole-response wait; non-streamed generations
   may now take up to an hour (2026-12-01).
@@ -101,12 +115,29 @@ All notable RaptorCode changes will be documented in this file.
   compile-time XOR obfuscation are gone, and the stale v0.1 wording in the
   swarm planning and proposal prompts was dropped. Model output is rendered
   unmodified (2026-10-31).
-- **Release pipeline reads its Cloudflare settings from repository
-  variables.** `release.yml` takes `CLOUDFLARE_ACCOUNT_ID` and
-  `R2_DOWNLOADS_BUCKET` from `vars` and skips the R2 sync when they are unset;
+- **Release pipeline reads its download-mirror settings from repository
+  variables.** `release.yml` skips the mirror sync when they are unset;
   `auto-release.yml` skips the release cut when no `RELEASE_TOKEN` secret is
   configured instead of pushing a half-release with the built-in token
   (2026-10-31).
+
+- **One shared agent loop.** The interactive REPL and the live-swarm workers
+  run the same `agent_loop` (policy check before every tool execution, tool
+  results fed back, context-budget compaction, 100-step limit); only the
+  terminal/dashboard adapters differ. Covered by nine scripted-provider tests
+  (2026-10-02).
+- **Provider trait completed.** `Provider` carries the streaming, agent-step,
+  and model-listing operations the product runs on; catalog entries no longer
+  pretend to be executors. The CLI holds `&dyn Provider` (2026-10-02).
+- **Typed lifecycle.** Swarm and task statuses and agent message roles are
+  enums (`SwarmStatus`, `TaskStatus`, `AgentMessageRole`); unknown persisted
+  statuses are rejected at read time; the never-written `completed` task
+  status is gone (2026-10-02).
+- **Shared validators.** Identifier rules and the key/value escape codec live
+  once in `raptor-core` instead of six copies across four crates; `raptor-store`
+  is split into one module per store; `CliError` converts lower-layer errors
+  through `From` impls instead of 79 hand-written closures; `raptor-cli`
+  modules use explicit imports and an explicit public API (2026-10-02).
 
 ### Security
 
@@ -151,6 +182,14 @@ All notable RaptorCode changes will be documented in this file.
 
 ### Fixed
 
+- **`scripts/package-deb.sh` installed the deleted proprietary `LICENSE`
+  file** and aborted, which broke the documented `.deb` build and every
+  automated release. It now installs `LICENSE-MIT`, `LICENSE-APACHE` and a
+  DEP-5 `copyright` file, and CI builds the package on every pull request
+  (2026-12-01).
+- **The live swarm summary pointed at `raptor merge`**, which only handles
+  single-task worktrees; it now says to commit in the role worktree and merge
+  its `raptor/<task>/<role>` branch with git (2026-12-01).
 - **`continue` after the REPL's step limit no longer fails with HTTP 400.**
   The pause added an assistant message without `reasoning_content`, which
   DeepSeek rejects in thinking mode with tools; nothing is appended now
@@ -216,34 +255,6 @@ All notable RaptorCode changes will be documented in this file.
 - Interactive menus end on an input read error instead of spinning in raw
   mode.
 
-### Documentation
-
-- Added `docs/architecture-review-2026-10-02.md`: full-workspace
-  architecture, SOLID, clean-code, dependency, and test review with a
-  ranked, sequenced refactor plan (2026-10-02).
-
-### Changed
-
-- **One shared agent loop.** The interactive REPL and the live-swarm workers
-  run the same `agent_loop` (policy check before every tool execution, tool
-  results fed back, context-budget compaction, 100-step limit); only the
-  terminal/dashboard adapters differ. Covered by nine scripted-provider tests
-  (2026-10-02).
-- **Provider trait completed.** `Provider` carries the streaming, agent-step,
-  and model-listing operations the product runs on; catalog entries no longer
-  pretend to be executors. The CLI holds `&dyn Provider` (2026-10-02).
-- **Typed lifecycle.** Swarm and task statuses and agent message roles are
-  enums (`SwarmStatus`, `TaskStatus`, `AgentMessageRole`); unknown persisted
-  statuses are rejected at read time; the never-written `completed` task
-  status is gone (2026-10-02).
-- **Shared validators.** Identifier rules and the key/value escape codec live
-  once in `raptor-core` instead of six copies across four crates; `raptor-store`
-  is split into one module per store; `CliError` converts lower-layer errors
-  through `From` impls instead of 79 hand-written closures; `raptor-cli`
-  modules use explicit imports and an explicit public API (2026-10-02).
-- Session handover history moved to `docs/session-log.md`; `CONTINUE_ON_THIS.md`
-  is a short current-state file (2026-10-02).
-
 ### Dependencies
 
 - Restored ratatui's `layout-cache` feature, which the 0.30 bump's
@@ -255,6 +266,15 @@ All notable RaptorCode changes will be documented in this file.
 
 ### CI
 
+- A `package (deb)` job builds the Debian package and checks that the
+  binaries, both license texts and the copyright file are inside it, so a
+  packaging regression fails the pull request instead of the next release
+  (2026-12-01).
+- The release workflow packs `LICENSE-MIT`, `LICENSE-APACHE` and
+  `THIRD-PARTY-NOTICES.md` into the macOS and Windows archives; the release
+  commit and tag are pushed with `RELEASE_TOKEN` only in the final step, with
+  no token persisted in the checkout while the tests and build scripts run
+  (2026-12-01).
 - The `msrv` job sets `RUSTUP_TOOLCHAIN=1.88` so `rust-toolchain.toml`
   (1.95.0) no longer overrides the toolchain under test; the
   `rust-version = "1.88"` claim is now genuinely checked (2026-10-02).
@@ -264,7 +284,17 @@ All notable RaptorCode changes will be documented in this file.
 
 ## v0.6.5 - 2026-08-17
 
+### Fixed
+
+- The REPL recovers from a rejected API key, at startup and mid-session, by
+  offering to re-enter it with the conversation kept, instead of exiting.
+
 ## v0.6.4 - 2026-08-17
+
+### Fixed
+
+- Long input stays inside the prompt box: the REPL prompt is a raw-mode line
+  editor with horizontal scrolling instead of echoed cooked-mode input.
 
 ## v0.6.3 - 2026-08-16
 
@@ -518,9 +548,9 @@ All notable RaptorCode changes will be documented in this file.
 ### Safety Notes
 
 - Live swarm agents and interactive agentic mode execute model-requested tools only after explicit developer consent and under the interactive tool policy; the planning and proposal swarm paths remain non-executing.
-- Prompt obfuscation and output redaction raise extraction cost but are not cryptographic protection; see docs/security.md Prompt IP Defense Layers for limitations.
+- Prompt obfuscation and output redaction raise extraction cost but are not cryptographic protection. (Both layers were removed when RaptorCode became open source.)
 
-## v0.1.0 - Released
+## v0.1.0 - 2026-05-26
 
 v0.1.0 is the first open-source MVP release for RaptorCode.
 

@@ -262,7 +262,7 @@ fn render_live_swarm_summary(task_id: &str, outcomes: &[SwarmAgentOutcome]) -> S
         }
     }
     output.push_str(&format!(
-        "\nAll changes are uncommitted inside the role worktrees for your review.\nNext: raptor review {task_id} [role] · raptor diff {task_id} [role] · raptor test {task_id}\nThen commit inside a role worktree and run: raptor merge {task_id} --execute\n"
+        "\nAll changes are uncommitted inside the role worktrees for your review.\nNext: raptor review {task_id} [role] · raptor diff {task_id} [role] · raptor test {task_id}\nTo keep a role's work, commit inside its worktree, then merge its branch from your checkout: git merge raptor/{task_id}/<role>\n"
     ));
     output
 }

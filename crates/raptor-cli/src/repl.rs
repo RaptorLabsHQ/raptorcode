@@ -1013,7 +1013,7 @@ pub(crate) fn hacking_quotes() -> &'static [String] {
 fn random_quote() -> &'static str {
     let quotes = hacking_quotes();
     if quotes.is_empty() {
-        return "The best way to predict the future is to invent it";
+        return "The best way to predict the future is to invent it. — Alan Kay";
     }
     &quotes[random_quote_index(quotes.len())]
 }
@@ -1036,7 +1036,7 @@ fn random_quote_index(len: usize) -> usize {
 pub(crate) fn swarm_quote_pool() -> Vec<String> {
     let quotes = hacking_quotes();
     if quotes.is_empty() {
-        return vec!["The best way to predict the future is to invent it".to_owned()];
+        return vec!["The best way to predict the future is to invent it. — Alan Kay".to_owned()];
     }
     let start = random_quote_index(quotes.len());
     quotes[start..]

@@ -35,7 +35,7 @@
 |:---:|:---:|:---:|
 | **Agentic REPL**<br>`raptor` plans, edits and runs commands with your consent | **Four-agent swarm**<br>frontend · backend · test · security, in parallel | **Worktree isolation**<br>every agent works in its own git worktree |
 | **Built for DeepSeek V4**<br>V4 Pro or V4.1 Flash, thinking mode, 1M-token context, prefix caching | **A real coding toolset**<br>exact-match edits, ranged reads, regex search, globs, plans, verified test runs | **Headless runs**<br>`raptor run "task"` for scripts and CI |
-| **Supervised review**<br>review → diff → test per worktree; `raptor merge --execute` for task worktrees, typed confirmation | **Deny-by-default tool policy**<br>catastrophic commands hard-denied, egress confirmed | **Local-first**<br>your machine, your DeepSeek key, nothing hosted |
+| **Supervised review**<br>review → diff → test per worktree; `raptor merge --execute` for task worktrees, typed confirmation | **Deny-by-default tool policy**<br>catastrophic commands hard-denied, network tools need confirmation | **Local-first**<br>your machine, your DeepSeek key, no telemetry |
 
 ## How A Swarm Run Flows
 
@@ -54,9 +54,13 @@ worktree with git. The single-task path (`raptor task`) adds a supervised
 
 ## What It Does
 
-- `raptor` opens an interactive agentic REPL: after a per-session file-system
-  consent prompt the agent inspects the project, plans, edits files, and runs
-  commands through a deny-by-default tool policy with developer confirmations.
+- `raptor` opens the interactive REPL. After the per-session file-system consent
+  prompt, each request typed in a git repository launches the four-specialist
+  swarm (four parallel DeepSeek sessions, each in its own worktree, so expect
+  roughly four times the tokens of a single agent); outside a git repository,
+  or when the swarm cannot start, a single agent works in the current
+  directory. Without consent the REPL is chat-only. Every tool call goes
+  through a deny-by-default policy with developer confirmations.
 - `raptor run "task"` runs the same agent headless, for scripts and CI: progress
   on stderr, the final answer on stdout, a non-zero exit status on failure.
   Actions the REPL would ask about are declined unless you pass `--yes`.
@@ -66,10 +70,27 @@ worktree with git. The single-task path (`raptor task`) adds a supervised
 - `raptor swarm "task"` and `raptor swarm implement <task-id> <role>` produce
   supervised role plans (`RAPTOR_PLAN.md`) and implementation proposals
   (`RAPTOR_IMPLEMENTATION_PROPOSAL.md`) without touching your tree.
-- `raptor review`, `raptor diff`, `raptor test`, and `raptor merge` inspect,
-  test, and merge worktree results with explicit confirmation.
+- `raptor review`, `raptor diff`, and `raptor test` inspect and test worktree
+  results; `raptor merge` merges single-task worktrees after a typed
+  confirmation (swarm role branches are merged with plain git).
 - `raptor chat` for plain model chat, `raptor tui` for a read-only dashboard,
   `raptor doctor` for environment diagnostics.
+
+### REPL commands
+
+| Command | What it does |
+|---|---|
+| `/help`, `?` | Show the commands |
+| `/swarm <mission>` | Launch the live four-specialist swarm |
+| `/model` | Pick `deepseek-v4-pro` or `deepseek-flash` (saved as your default) |
+| `/effort` | Cycle the thinking effort: low → high → max |
+| `/thinking` | Turn DeepSeek's thinking mode off or on |
+| `/stream` | Turn streamed output off or on |
+| `/json` | Ask for JSON-only answers |
+| `/balance` | Show your DeepSeek account balance |
+| `/api` | Replace the saved API key (never displayed) |
+| `/clear` | Start a fresh conversation |
+| `/exit`, `/quit` | Leave |
 
 ### The agent's tools
 
@@ -156,12 +177,31 @@ raptor doctor               # check the local environment
 raptor chat "Explain this project"
 raptor run "Fix the failing test in src/parser.rs"           # headless, for scripts and CI
 raptor run --yes --model deepseek-flash "Add a --json flag"  # approve gray-zone actions, use Flash
-raptor swarm run "Build a SaaS landing page with auth"
-raptor review <task-id>     # inspect what the swarm produced
-raptor diff <task-id>
-raptor test <task-id>
-raptor merge <task-id> --execute
 raptor tui                  # read-only dashboard
+```
+
+A live swarm leaves its work uncommitted in one worktree per role. Review it,
+then keep what you want with git:
+
+```bash
+raptor swarm run "Build a SaaS landing page with auth"
+raptor review <task-id> [role]     # inspect what each agent produced
+raptor diff <task-id> [role]
+raptor test <task-id>
+git -C .raptor/worktrees/<task-id>/<role> add -A
+git -C .raptor/worktrees/<task-id>/<role> commit -m "Add the landing page"
+git merge raptor/<task-id>/<role>  # from your main checkout
+```
+
+A single supervised task has its own merge command:
+
+```bash
+raptor task "Add router tests"     # creates .raptor/worktrees/<task-id>
+# edit and commit inside that worktree, then:
+raptor review <task-id>
+raptor test <task-id>
+raptor merge <task-id>             # dry run
+raptor merge <task-id> --execute   # asks for a typed confirmation
 ```
 
 From a source checkout, the same commands run through Cargo:
@@ -207,15 +247,23 @@ RaptorCode treats model output and user-provided identifiers as untrusted.
 
 - Agent work happens in isolated git worktrees under `.raptor/worktrees/`;
   task, swarm, and agent metadata live under `.raptor/tasks/`, `.raptor/swarms/`,
-  and `.raptor/agents/`. `.raptor/` is git-ignored.
+  and `.raptor/agents/`. Creating a task or swarm lists `/.raptor/` in the
+  repository's `.git/info/exclude` (local to your clone; no tracked file
+  changes), so it stays out of `git status` and `git add -A`.
 - Task ids, role names, branch names, and paths are validated; path traversal is
   rejected and writes stay inside the worktree boundary (symlink-safe).
 - Git and test commands use structured process arguments, never shell
   interpolation.
 - Tool execution runs through a deny-by-default policy: catastrophic commands
-  are hard-denied, privileged or network-egress commands and writes outside the
-  worktree ask for confirmation, and shell wrappers cannot hide a denied
-  command.
+  are hard-denied; privileged commands, known network tools (`curl`, `wget`,
+  `ssh`, `scp`, `rsync`, `nc`, …) and writes outside the worktree ask for
+  confirmation; recognised wrappers (`bash -c`, `env`, `timeout`, `nohup`,
+  `sudo`, …) are unwrapped before the check. The policy is lexical: command
+  substitution, `xargs` and interpreter one-liners are not inspected. It is a
+  backstop, not a sandbox (see [`docs/security.md`](docs/security.md)).
+- `RAPTOR.md`, `AGENTS.md` or `CLAUDE.md` from the repository is added to the
+  agent's system prompt. In a repository you do not trust, read those files
+  before running an agent there.
 - The planning (`raptor swarm`) and proposal (`raptor swarm implement`) paths
   never execute model output or apply patches.
 - `raptor run` applies the same policy without a human present: hard denials
@@ -228,6 +276,14 @@ RaptorCode treats model output and user-provided identifiers as untrusted.
 
 Developers remain responsible for reviewing plans, proposals, diffs, tests, and
 merges. The full design is in [`docs/security.md`](docs/security.md).
+
+## Privacy And Data Flow
+
+RaptorCode has no telemetry and no RaptorCode server: it talks only to
+`api.deepseek.com`. Your prompts, plus whatever the agents read while they work
+(file contents, command output), are sent to DeepSeek under your own API key,
+subject to DeepSeek's terms. The key is stored only in `~/.raptor/.credentials`
+(or read from `DEEPSEEK_API_KEY`), and the model choice in `~/.raptor/model`.
 
 ## Current Limitations
 
@@ -247,13 +303,13 @@ metadata foundations and are not yet an active policy enforcement system.
 .
 |-- crates/
 |   |-- raptor-agent/        frozen agent session model (see ROADMAP.md)
-|   |-- raptor-cli/          the `raptor` binary: REPL, commands, swarm orchestration
+|   |-- raptor-cli/          the `raptor` binary: REPL, headless runs, swarm orchestration, agent tools and tool policy
 |   |-- raptor-core/         shared types, validators, errors
 |   |-- raptor-git/          argv-based git operations and worktrees
 |   |-- raptor-providers/    provider trait, catalog, DeepSeek client
 |   |-- raptor-sandbox/      reserved (empty)
 |   |-- raptor-store/        atomic local state under .raptor/
-|   |-- raptor-tools/        agent tool implementations
+|   |-- raptor-tools/        test-command detection for `raptor test`
 |   `-- raptor-tui/          ratatui dashboard and startup screen
 |-- docs/
 |-- packaging/               AppStream metainfo for the .deb
@@ -262,6 +318,7 @@ metadata foundations and are not yet an active policy enforcement system.
 |-- CHANGELOG.md
 |-- CODE_OF_CONDUCT.md
 |-- CONTRIBUTING.md
+|-- SUPPORT.md
 |-- LICENSE-APACHE
 |-- LICENSE-MIT
 |-- ROADMAP.md
@@ -275,9 +332,7 @@ metadata foundations and are not yet an active policy enforcement system.
 - [Architecture](docs/architecture.md)
 - [Security Design](docs/security.md)
 - [Task Workflow](docs/task-workflow.md)
-- [Tech Stack](docs/tech-stack.md)
-- [Onboarding](docs/onboarding.md)
-- [Project Management](docs/project-management.md)
+- [Development](docs/development.md)
 - [DeepSeek API Notes](docs/deepseek-api.md)
 - [Release Process](docs/releases.md)
 - [Roadmap](ROADMAP.md)

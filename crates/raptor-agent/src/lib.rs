@@ -20,7 +20,7 @@ pub const FRONTEND_AGENT_ROLE: &str = "frontend-agent";
 pub const SECURITY_AGENT_ROLE: &str = "security-agent";
 pub const TEST_AGENT_ROLE: &str = "test-agent";
 
-const SWARM_PLANNING_FOOTER: &str = "Return a concise Markdown implementation plan. Planning only. Do not modify files. Do not execute commands. Do not include autonomous coding loops, policy enforcement hooks, additional providers, cloud features, desktop UI, MCP, plugin systems, or any Phase 2 feature.";
+const SWARM_PLANNING_FOOTER: &str = "Return a concise Markdown implementation plan. Planning only. Do not modify files. Do not execute commands. Stay within the scope of the requested task.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RolePromptTemplate {
@@ -222,7 +222,7 @@ pub fn build_role_planning_prompt(
     }
 
     Ok(format!(
-        "RaptorCode v0.1 swarm planning request\n\nTask id: {task_id}\nTask description:\n{description}\n\nAgent role: {role}\nTemplate source: {}\n\nRole template:\n{}\n\n{SWARM_PLANNING_FOOTER}\n",
+        "RaptorCode swarm planning request\n\nTask id: {task_id}\nTask description:\n{description}\n\nAgent role: {role}\nTemplate source: {}\n\nRole template:\n{}\n\n{SWARM_PLANNING_FOOTER}\n",
         template.file_name, template.content
     ))
 }
@@ -748,7 +748,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(prompt.contains("RaptorCode v0.1 swarm planning request"));
+        assert!(prompt.contains("RaptorCode swarm planning request"));
         assert!(prompt.contains("Task id: add-github-oauth-123"));
         assert!(prompt.contains("Agent role: security-agent"));
         assert!(prompt.contains("templates/security-agent.md"));

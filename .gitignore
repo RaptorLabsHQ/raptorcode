@@ -2,11 +2,19 @@
 /target/
 /dist/
 
-# Date-stamped session-transcript dumps must never be committed: they can leak
-# verbatim internal notes into the tracked tree.
-# No legitimate root doc starts with a digit, so this only catches those dumps.
-/[0-9]*.md
-/[0-9]*.txt
+# Local scratch notes named by date (e.g. 2026-06-12-notes.md).
+/[0-9][0-9][0-9][0-9]-*.md
+/[0-9][0-9][0-9][0-9]-*.txt
+/[0-9][0-9]-*.md
+/[0-9][0-9]-*.txt
 
-# Claude Code tool-local settings and workflow worktrees; never tracked.
+# Local secrets and editor/OS files.
+.env
+.env.*
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local AI-assistant settings; never tracked.
 /.claude/

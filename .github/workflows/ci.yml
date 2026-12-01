@@ -71,6 +71,35 @@ jobs:
         if: matrix.kind == 'linux'
         run: cargo check --workspace --release --locked
 
+  package:
+    # The Debian package is what the release pipeline builds first; a broken
+    # packaging script (for example a file it installs that no longer exists)
+    # must fail a pull request, not the first release after it.
+    name: package (deb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+
+      - name: Build the Debian package
+        run: bash scripts/package-deb.sh
+
+      - name: Check the package contents
+        run: |
+          deb="$(ls dist/*.deb)"
+          dpkg-deb --contents "$deb" > contents.txt
+          for path in usr/bin/raptor usr/bin/raptorcode \
+            usr/share/doc/raptor-code/LICENSE-MIT \
+            usr/share/doc/raptor-code/LICENSE-APACHE \
+            usr/share/doc/raptor-code/copyright \
+            usr/share/doc/raptor-code/THIRD-PARTY-NOTICES.md; do
+            grep -q "\./$path\$" contents.txt || { echo "missing from the package: $path"; exit 1; }
+          done
+
   audit:
     name: cargo audit
     runs-on: ubuntu-latest

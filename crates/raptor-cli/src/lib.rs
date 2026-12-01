@@ -849,9 +849,7 @@ pub fn chat_with_provider(message: &str, provider: &dyn Provider) -> Result<Stri
     }
 
     if provider.id().as_str() != "deepseek" {
-        return Err(CliError::new(
-            "only the DeepSeek provider is implemented before v0.1",
-        ));
+        return Err(CliError::new("only the DeepSeek provider is implemented"));
     }
 
     let model_id = configured_model_id();

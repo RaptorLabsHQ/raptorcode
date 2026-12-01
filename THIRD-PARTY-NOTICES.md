@@ -10,7 +10,9 @@ governed by their own licenses, which are listed below.
 
 RaptorCode's direct dependencies (and their transitive dependency graph) are
 permissively licensed — predominantly `MIT`, `Apache-2.0`, and similarly
-permissive terms (e.g. `BSD`, `ISC`, `Unicode`, `Zlib`). These licenses
+permissive terms (e.g. `BSD`, `ISC`, `Unicode`, `Zlib`, and
+`CDLA-Permissive-2.0` for the Mozilla root-certificate data in
+`webpki-roots`). These licenses
 permit source and binary redistribution provided their copyright and permission
 notices are preserved. **No copyleft (GPL/LGPL/AGPL/MPL) license is
 present in the dependency tree.**
@@ -35,34 +37,29 @@ the `serde` ecosystem and the ripgrep libraries (`walkdir`, `same-file` and
 
 ## Generating the complete attribution manifest
 
-The authoritative, per-crate attribution list (with full reproduced license
-texts) is generated from `Cargo.lock` at release time. Install the tooling and
-regenerate before each public/GA release:
+Release archives and the Debian package ship `LICENSE-MIT`, `LICENSE-APACHE`
+and this file. A complete per-crate attribution list with the full license
+texts can be generated from `Cargo.lock`; this is not yet automated in the
+release workflow:
 
 ```bash
-# Option A: cargo-about (recommended — emits a bundled notices document)
-cargo install cargo-about
+# Option A: cargo-about (bundled notices document)
+cargo install cargo-about --locked
 cargo about init        # one-time: creates about.toml
 cargo about generate about.hbs > THIRD-PARTY-LICENSES.html
 
 # Option B: cargo-license (quick tabular summary)
-cargo install cargo-license
+cargo install cargo-license --locked
 cargo license --avoid-build-deps --avoid-dev-deps
 ```
 
-The generated `THIRD-PARTY-LICENSES.html` (or equivalent) must be shipped
-alongside the binary and included in the `.deb` package under
-`/usr/share/doc/raptor-code/` to satisfy the attribution requirements of the
-permissive dependency licenses.
+## Verifying license hygiene
 
-## Verifying license hygiene before release
-
-To confirm no copyleft license enters the tree as dependencies change:
+`cargo deny check` enforces the license allow-list in `deny.toml`; CI runs it
+in `security.yml` whenever dependencies change and nightly. Run it locally
+with:
 
 ```bash
-cargo install cargo-deny
+cargo install cargo-deny --locked
 cargo deny check licenses
 ```
-
-This check should be wired into the release pipeline (`scripts/release.sh`)
-before public GA. See `docs/security.md` and `docs/releases.md`.

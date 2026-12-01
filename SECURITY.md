@@ -1,6 +1,6 @@
 # Security Policy
 
-Date: 2026-10-31
+Date: 2026-12-01
 Author: Bob Vasic
 Company: RaptorLabs.dev
 
@@ -11,8 +11,10 @@ your own model API key.
 
 ## Supported Versions
 
-Security fixes target the current `main` branch and the latest release
-(`v0.6.5` at the time of writing). Only the latest release line is supported.
+Security fixes land on `main` and ship in the next release. Only the latest
+release is supported. The last tagged release, v0.6.5, predates the
+open-source repository; until the first open-source release is published,
+build from `main` to get current fixes.
 
 ## Reporting A Vulnerability
 
@@ -26,6 +28,31 @@ Please do not open public GitHub issues for exploitable vulnerabilities.
 Include a description, the affected version or commit, and reproduction steps.
 We aim to acknowledge reports within a few business days and to coordinate
 disclosure with you once a fix is available.
+
+## Scope
+
+In scope, and worth a private report:
+
+- Exposure of the DeepSeek API key: from `~/.raptor/.credentials`, in logs or
+  terminal output, or in anything sent to the model.
+- Path traversal, or writes outside a worktree or working directory, without
+  the confirmation the tool policy requires.
+- A command on the hard deny-list running anyway, for example through a
+  recognised wrapper (`bash -c`, `env`, `sudo`, …), including under
+  `raptor run --yes`.
+- Merges, cleanups or other destructive task operations that skip the typed
+  confirmation.
+
+Treated as hardening issues (open a normal issue), not vulnerabilities:
+
+- Anything the developer approved at a confirmation prompt, or pre-approved by
+  running `raptor run --yes`.
+- The lexical limits of the shell policy that `docs/security.md` documents:
+  command substitution, `xargs`, interpreter one-liners, `/dev/tcp`
+  redirects.
+- Prompt injection from repository content (source files, READMEs, or the
+  `RAPTOR.md`/`AGENTS.md`/`CLAUDE.md` instruction files) that only leads to
+  actions the consent prompt or `--yes` already authorised.
 
 ## Security Priorities
 

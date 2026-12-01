@@ -259,9 +259,7 @@ fn plan_swarm_agents(
     provider: &dyn Provider,
 ) -> Result<(), CliError> {
     if provider.id().as_str() != SWARM_PROVIDER_ID {
-        return Err(CliError::new(
-            "only the DeepSeek provider is implemented before v0.1",
-        ));
+        return Err(CliError::new("only the DeepSeek provider is implemented"));
     }
 
     let model_id = configured_model_id();
@@ -545,9 +543,7 @@ fn generate_swarm_implementation_proposal(
     provider: &dyn Provider,
 ) -> Result<String, CliError> {
     if provider.id().as_str() != SWARM_PROVIDER_ID {
-        return Err(CliError::new(
-            "only the DeepSeek provider is implemented before v0.1",
-        ));
+        return Err(CliError::new("only the DeepSeek provider is implemented"));
     }
 
     let agent = metadata.agents[agent_index].clone();
@@ -670,7 +666,7 @@ fn build_swarm_implementation_prompt(
     plan_content: &str,
 ) -> String {
     format!(
-        "RaptorCode v0.1 supervised implementation proposal request\n\nTask description:\n{}\n\nSelected role: {role}\n\nRole planning artifact:\n{}\n\nReturn a concise Markdown implementation proposal. Include recommended files to inspect or modify, manual next steps, risks, and any patch-like content only as text. Do not ask RaptorCode to apply patches. Do not execute commands. Do not modify files. Do not include repository contents beyond the plan above. Do not propose Phase 2 features.",
+        "RaptorCode supervised implementation proposal request\n\nTask description:\n{}\n\nSelected role: {role}\n\nRole planning artifact:\n{}\n\nReturn a concise Markdown implementation proposal. Include recommended files to inspect or modify, manual next steps, risks, and any patch-like content only as text. Do not ask RaptorCode to apply patches. Do not execute commands. Do not modify files. Do not include repository contents beyond the plan above. Stay within the scope of the requested task.",
         task_description.trim(),
         plan_content.trim()
     )

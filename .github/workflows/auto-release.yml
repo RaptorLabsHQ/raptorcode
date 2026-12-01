@@ -6,25 +6,28 @@ name: auto-release
 #
 #   push to main
 #     └─ gate: any functional commits since the last tag?
-#          └─ scripts/release.sh --no-release
+#          └─ scripts/release.sh --no-push
 #               (conventional-commit semver bump, syncs every version surface,
-#                cargo test gate, builds the .deb, commits "release: vX.Y.Z",
-#                tags, pushes)
-#               └─ dispatches release.yml at the new tag
-#                    (3-platform builds + GitHub Release + R2 sync)
+#                cargo test gate, builds the .deb, commits "release: vX.Y.Z"
+#                and tags it, locally)
+#               └─ final step pushes the commit and tag with RELEASE_TOKEN
+#                    └─ the tag push triggers release.yml
+#                         (3-platform builds + GitHub Release + mirror sync)
 #
 # chore / docs / ci / test-only pushes do NOT release. The release commit + tag
 # are pushed with a fine-grained PAT (RELEASE_TOKEN, Contents: write) so they can
 # bypass the branch PR-gate ruleset — the built-in GITHUB_TOKEN cannot be a
-# ruleset bypass actor. Because that PAT push (unlike GITHUB_TOKEN) does trigger
-# workflows, the tag push now triggers release.yml directly; the `if` guard below
-# skips the re-triggered run on the "release:" commit, so the pipeline cannot loop.
+# ruleset bypass actor. The PAT is handed only to that last push step: it is
+# never stored in the checkout while the tests and third-party build scripts
+# run. Because a PAT push (unlike GITHUB_TOKEN) triggers workflows, the tag push
+# starts release.yml directly; the `if` guard below skips the re-triggered run
+# on the "release:" commit, so the pipeline cannot loop.
 on:
   push:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: auto-release
@@ -39,11 +42,9 @@ jobs:
         with:
           fetch-depth: 0 # release.sh derives the bump from history since the last tag
           fetch-tags: true
-          # Push as an admin (fine-grained PAT) so the release commit + tag bypass
-          # the branch PR-gate ruleset. Falls back to the default token if unset
-          # (then the gate would block the push — keep RELEASE_TOKEN configured).
-          token: ${{ secrets.RELEASE_TOKEN || github.token }}
-          persist-credentials: true
+          # No credentials stay in the checkout: the release PAT is used only
+          # by the final push step.
+          persist-credentials: false
 
       - name: Gate — functional commits since last tag?
         id: gate
@@ -74,16 +75,28 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         if: steps.gate.outputs.release == 'true'
 
-      - name: Cut release (bump, sync surfaces, test gate, tag, push)
+      - name: Cut release (bump, sync surfaces, test gate, commit and tag locally)
         id: cut
         if: steps.gate.outputs.release == 'true'
         shell: bash
         env:
+          RELEASE_AUTHOR_NAME: "Bob Vasic"
+          RELEASE_AUTHOR_EMAIL: "17962121+bobvasic@users.noreply.github.com"
           RELEASE_COAUTHOR: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
         run: |
-          ./scripts/release.sh --no-release
+          ./scripts/release.sh --no-push
           VERSION=$(awk -F' = ' '/^version = / { gsub(/"/,"",$2); print $2; exit }' Cargo.toml)
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Push the release commit and tag
+        if: steps.gate.outputs.release == 'true'
+        shell: bash
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          TAG: ${{ steps.cut.outputs.tag }}
+        run: |
+          git push "https://x-access-token:${RELEASE_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            HEAD:refs/heads/main "refs/tags/${TAG}:refs/tags/${TAG}"
 
       - name: Release summary
         if: steps.gate.outputs.release == 'true'

@@ -1,7 +1,9 @@
-# 100 Hacking and Software Engineering Quotes
+# Engineering Maxims
 
-1. Talk is cheap. Show me the code.
-2. Premature optimization is evil.
+Short maxims shown in the RaptorCode spinner and swarm dashboard. Most were written for RaptorCode; well-known lines are attributed.
+
+1. Talk is cheap. Show me the code. — Linus Torvalds
+2. Premature optimization is the root of all evil. — Donald Knuth
 3. Security is always excessive until insufficient.
 4. Hackers solve problems differently.
 5. Code never lies.
@@ -104,107 +106,107 @@
 102. Observability improves operations.
 103. Good architecture compounds value.
 
-# Additional 100 Hacker, OSINT, and Security Quotes
+# Security Maxims
 
-101. Hack the system before it hacks you.
-102. People leak more than servers.
-103. Default passwords deserve compromise.
-104. Social engineering beats brute force.
-105. If it connects, it breaks.
-106. Trust nobody online.
-107. Silence hides vulnerabilities.
-108. Hackers read manuals others ignore.
-109. Curiosity scares corporations.
-110. Most breaches start with humans.
-111. Attackers need one mistake.
-112. Defenders need constant vigilance.
-113. Every firewall has holes.
-114. Obfuscation delays amateurs.
-115. Smart hackers stay invisible.
-116. Metadata exposes everything.
-117. OSINT defeats secrecy.
-118. Humans click dangerous links.
-119. Never underestimate lazy administrators.
-120. Weak passwords invite disaster.
-121. Every device spies somehow.
-122. Good hackers stay patient.
-123. Exploit chains change everything.
-124. Reconnaissance wins engagements.
-125. Persistence beats talent.
-126. Security theater fools management.
-127. Anonymous systems rarely stay anonymous.
-128. Most networks trust too much.
-129. Phishing still works.
-130. The internet never forgets.
-131. Hackers weaponize convenience.
-132. Silence is operational security.
-133. Digital footprints always remain.
-134. Attack surfaces multiply daily.
-135. One exposed port changes everything.
-136. Admins create vulnerabilities accidentally.
-137. Bored hackers become dangerous.
-138. Never trust public WiFi.
-139. Encryption terrifies surveillance states.
-140. Compromise spreads silently.
-141. Cybersecurity starts with skepticism.
-142. Hackers exploit confidence.
-143. Convenience destroys security.
-144. Misconfigurations ruin companies.
-145. Humans overshare constantly.
-146. Logs expose liars.
-147. Information always leaks.
-148. Hackers study behavior patterns.
-149. Attackers automate ruthlessly.
-150. Most secrets aren't secret.
-151. Everything online becomes evidence.
-152. Browsers leak identities.
-153. Security failures compound rapidly.
-154. Attackers love outdated systems.
-155. Exploit development rewards obsession.
-156. Every protocol contains assumptions.
-157. Hackers understand incentives deeply.
-158. Code execution changes power.
-159. Compromised credentials open doors.
-160. Malware evolves constantly.
-161. Digital trust remains fragile.
-162. Recon first. Exploit second.
-163. Air gaps eventually fail.
-164. Attackers exploit urgency.
-165. Humans remain predictable.
-166. Automation empowers attackers too.
-167. Social engineering scales infinitely.
-168. Good OPSEC prevents disasters.
-169. Hackers notice weak patterns.
-170. Most systems expose metadata.
-171. Backdoors eventually surface.
-172. Exposed APIs invite abuse.
-173. Zero-days reward patience.
-174. Hackers break assumptions first.
-175. Every system leaves traces.
-176. OSINT rewards persistence.
-177. Weak authentication destroys security.
-178. Trust relationships become attack paths.
-179. Hackers exploit forgotten assets.
-180. No system stays secure forever.
-181. Information dominance wins conflicts.
-182. Compromised DNS changes reality.
-183. Attackers profile human behavior.
-184. Security culture matters.
-185. Most breaches stay undiscovered.
-186. Paranoia prevents compromise.
-187. Never expose unnecessary services.
-188. Hackers automate reconnaissance relentlessly.
-189. Every login becomes intelligence.
-190. Phishing exploits emotions perfectly.
-191. Data brokers know too much.
-192. Hackers think asymmetrically.
-193. Operational mistakes expose professionals.
-194. Digital anonymity requires discipline.
-195. Most targets self-compromise.
-196. Attackers follow opportunity.
-197. Unpatched systems invite chaos.
-198. Hackers respect preparation.
-199. Poor segmentation spreads compromise.
-200. Cyberwarfare never truly stops.
-201. Visibility changes defense.
-202. Hackers exploit convenience culture.
+104. Hack the system before it hacks you.
+105. People leak more than servers.
+106. Default passwords deserve compromise.
+107. Social engineering beats brute force.
+108. If it connects, it breaks.
+109. Trust nobody online.
+110. Silence hides vulnerabilities.
+111. Hackers read manuals others ignore.
+112. Curiosity scares corporations.
+113. Most breaches start with humans.
+114. Attackers need one mistake.
+115. Defenders need constant vigilance.
+116. Every firewall has holes.
+117. Obfuscation delays amateurs.
+118. Smart hackers stay invisible.
+119. Metadata exposes everything.
+120. OSINT defeats secrecy.
+121. Humans click dangerous links.
+122. Never underestimate lazy administrators.
+123. Weak passwords invite disaster.
+124. Every device spies somehow.
+125. Good hackers stay patient.
+126. Exploit chains change everything.
+127. Reconnaissance wins engagements.
+128. Persistence beats talent.
+129. Security theater fools management.
+130. Anonymous systems rarely stay anonymous.
+131. Most networks trust too much.
+132. Phishing still works.
+133. The internet never forgets.
+134. Hackers weaponize convenience.
+135. Silence is operational security.
+136. Digital footprints always remain.
+137. Attack surfaces multiply daily.
+138. One exposed port changes everything.
+139. Admins create vulnerabilities accidentally.
+140. Bored hackers become dangerous.
+141. Never trust public WiFi.
+142. Encryption terrifies surveillance states.
+143. Compromise spreads silently.
+144. Cybersecurity starts with skepticism.
+145. Hackers exploit confidence.
+146. Convenience destroys security.
+147. Misconfigurations ruin companies.
+148. Humans overshare constantly.
+149. Logs expose liars.
+150. Information always leaks.
+151. Hackers study behavior patterns.
+152. Attackers automate ruthlessly.
+153. Most secrets aren't secret.
+154. Everything online becomes evidence.
+155. Browsers leak identities.
+156. Security failures compound rapidly.
+157. Attackers love outdated systems.
+158. Exploit development rewards obsession.
+159. Every protocol contains assumptions.
+160. Hackers understand incentives deeply.
+161. Code execution changes power.
+162. Compromised credentials open doors.
+163. Malware evolves constantly.
+164. Digital trust remains fragile.
+165. Recon first. Exploit second.
+166. Air gaps eventually fail.
+167. Attackers exploit urgency.
+168. Humans remain predictable.
+169. Automation empowers attackers too.
+170. Social engineering scales infinitely.
+171. Good OPSEC prevents disasters.
+172. Hackers notice weak patterns.
+173. Most systems expose metadata.
+174. Backdoors eventually surface.
+175. Exposed APIs invite abuse.
+176. Zero-days reward patience.
+177. Hackers break assumptions first.
+178. Every system leaves traces.
+179. OSINT rewards persistence.
+180. Weak authentication destroys security.
+181. Trust relationships become attack paths.
+182. Hackers exploit forgotten assets.
+183. No system stays secure forever.
+184. Information dominance wins conflicts.
+185. Compromised DNS changes reality.
+186. Attackers profile human behavior.
+187. Security culture matters.
+188. Most breaches stay undiscovered.
+189. Paranoia prevents compromise.
+190. Never expose unnecessary services.
+191. Hackers automate reconnaissance relentlessly.
+192. Every login becomes intelligence.
+193. Phishing exploits emotions perfectly.
+194. Data brokers know too much.
+195. Hackers think asymmetrically.
+196. Operational mistakes expose professionals.
+197. Digital anonymity requires discipline.
+198. Most targets self-compromise.
+199. Attackers follow opportunity.
+200. Unpatched systems invite chaos.
+201. Hackers respect preparation.
+202. Poor segmentation spreads compromise.
+203. Cyberwarfare never truly stops.
+204. Visibility changes defense.
+205. Hackers exploit convenience culture.

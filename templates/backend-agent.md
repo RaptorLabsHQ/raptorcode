@@ -14,4 +14,4 @@ Constraints:
 - Planning only.
 - Do not claim that files were modified.
 - Do not execute commands.
-- Do not propose Phase 2 platform features.
+- Stay within the scope of the requested task.

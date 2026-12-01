@@ -13,14 +13,18 @@ members = [
 resolver = "2"
 
 [workspace.package]
-authors = ["RaptorLabs.dev"]
+authors = ["Bob Vasic", "RaptorCode contributors"]
+categories = ["command-line-utilities", "development-tools"]
 edition = "2021"
+homepage = "https://raptorlabs.dev"
+keywords = ["ai", "agent", "coding-agent", "deepseek", "cli"]
 # Dual-licensed: see LICENSE-MIT and LICENSE-APACHE.
 license = "MIT OR Apache-2.0"
 # The crates are not published to crates.io: install from source
 # (`cargo install --git https://github.com/RaptorLabsHQ/raptorcode raptor-cli`)
 # or from a release build. Remove this once crates.io publishing is set up.
 publish = false
+readme = "README.md"
 repository = "https://github.com/RaptorLabsHQ/raptorcode"
 rust-version = "1.88"
 version = "0.6.5"
@@ -62,4 +66,9 @@ debug = false
 # clippy.toml. Applied by `cargo clippy` (a no-op under rustc/build/test).
 [workspace.lints.clippy]
 unwrap_used = "deny"
+
+# Safe Rust only (CONTRIBUTING.md); a crate that needs `unsafe` must lift this
+# explicitly, with the justification in review.
+[workspace.lints.rust]
+unsafe_code = "forbid"
 

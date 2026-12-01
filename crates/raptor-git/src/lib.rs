@@ -170,6 +170,7 @@ pub fn create_task_worktree(
     if branch_exists(repository_root.path(), &plan.branch_name)? {
         return Err(GitError::BranchExists(plan.branch_name));
     }
+    exclude_raptor_state_dir(repository_root);
 
     let parent = plan
         .path
@@ -225,6 +226,7 @@ pub fn create_swarm_worktrees(
             return Err(GitError::BranchExists(agent.branch_name.clone()));
         }
     }
+    exclude_raptor_state_dir(repository_root);
 
     let swarm_root = repository_root
         .path()
@@ -770,6 +772,52 @@ impl Error for GitError {
     }
 }
 
+/// Keeps RaptorCode's local state (`.raptor/`: worktrees and task metadata)
+/// out of `git status` and `git add -A` by listing it in the repository's
+/// `info/exclude`, which is local to the clone and never committed. No
+/// tracked file is touched, and an existing entry is left alone. Best effort:
+/// a failure here never blocks creating a task or swarm.
+pub fn exclude_raptor_state_dir(repository_root: &RepositoryRoot) {
+    let _ = try_exclude_raptor_state_dir(repository_root);
+}
+
+fn try_exclude_raptor_state_dir(repository_root: &RepositoryRoot) -> Result<(), GitError> {
+    let common_dir = git_output_text(repository_root.path(), &["rev-parse", "--git-common-dir"])?;
+    let common_dir = PathBuf::from(common_dir.trim());
+    let common_dir = if common_dir.is_absolute() {
+        common_dir
+    } else {
+        repository_root.path().join(common_dir)
+    };
+    let info_dir = common_dir.join("info");
+    let exclude_path = info_dir.join("exclude");
+    let existing = fs::read_to_string(&exclude_path).unwrap_or_default();
+    let already_excluded = existing.lines().map(str::trim).any(|line| {
+        matches!(
+            line,
+            "/.raptor/" | "/.raptor" | ".raptor/" | ".raptor" | "/.raptor/*" | ".raptor/*"
+        )
+    });
+    if already_excluded {
+        return Ok(());
+    }
+    fs::create_dir_all(&info_dir).map_err(|source| GitError::Io {
+        path: info_dir.clone(),
+        source,
+    })?;
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    updated.push_str(&format!(
+        "# RaptorCode local state (task metadata and agent worktrees)\n/{RAPTOR_STATE_DIR}/\n"
+    ));
+    fs::write(&exclude_path, updated).map_err(|source| GitError::Io {
+        path: exclude_path,
+        source,
+    })
+}
+
 /// Paths with uncommitted changes (modified, staged, deleted or untracked
 /// and not ignored) in the repository's working tree, excluding RaptorCode's
 /// own `.raptor/` state. Swarm worktrees start from the last commit, so these
@@ -1193,6 +1241,28 @@ mod tests {
             changes,
             vec!["new.txt".to_owned(), "tracked.txt".to_owned()]
         );
+    }
+
+    #[test]
+    fn raptor_state_dir_is_excluded_once_without_touching_tracked_files() {
+        let test_dir = TestDir::create("exclude");
+        git(&test_dir.path, &["init", "-q"]);
+        let root = RepositoryRoot {
+            path: test_dir.path.clone(),
+        };
+        let exclude = test_dir.path.join(".git").join("info").join("exclude");
+
+        exclude_raptor_state_dir(&root);
+        exclude_raptor_state_dir(&root);
+
+        let text = fs::read_to_string(&exclude).unwrap();
+        assert_eq!(text.matches("/.raptor/").count(), 1, "{text}");
+        assert!(!test_dir.path.join(".gitignore").exists());
+
+        fs::create_dir_all(test_dir.path.join(".raptor").join("tasks")).unwrap();
+        fs::write(test_dir.path.join(".raptor/tasks/t.toml"), "x").unwrap();
+        let status = git_output_text(&test_dir.path, &["status", "--porcelain"]).unwrap();
+        assert!(!status.contains(".raptor"), "{status}");
     }
 
     #[test]
