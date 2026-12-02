@@ -1,6 +1,6 @@
 # Security Policy
 
-Date: 2026-12-01
+Date: 2026-12-02
 Author: Bob Vasic
 Company: RaptorLabs.dev
 
@@ -12,9 +12,9 @@ your own model API key.
 ## Supported Versions
 
 Security fixes land on `main` and ship in the next release. Only the latest
-release is supported. The last tagged release, v0.6.5, predates the
-open-source repository; until the first open-source release is published,
-build from `main` to get current fixes.
+[GitHub release](https://github.com/RaptorLabsHQ/raptorcode/releases/latest)
+is supported; releases before v0.7.0 predate the open-source repository and
+get no fixes.
 
 ## Reporting A Vulnerability
 

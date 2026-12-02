@@ -1,6 +1,6 @@
 # Release Process
 
-Date: 2026-12-01
+Date: 2026-12-02
 Author: Bob Vasic
 Company: RaptorLabs.dev
 
@@ -55,11 +55,11 @@ generated from the history.
 
 ## Current State
 
-As of 2026-12-01 no `RELEASE_TOKEN` secret is configured, so auto-release
-skips the cut and says so in its run summary. No release has been cut since
-RaptorCode became open source: the latest tag, `v0.6.5` (2026-08-17), is from
-the proprietary era, and the changes since are listed under `Unreleased` in
-`CHANGELOG.md`.
+`v0.7.0` (2026-12-02) is the first open-source release. No `RELEASE_TOKEN`
+secret is configured, so auto-release still skips the automatic cut (its run
+summary says so); releases are cut through a release pull request instead,
+as described under "Release Pull Request" below. That path needs no token and
+keeps every change to `main` behind the pull-request rules.
 
 ## What Contributors Do
 
@@ -119,30 +119,39 @@ The checksum shows the download is intact. The attestation shows the file was
 built by `release.yml` in `RaptorLabsHQ/raptorcode`, at the commit the tag
 points to.
 
-## Manual Release (Emergency Only)
+## Release Pull Request
 
-Only for maintainers, only when the automatic path cannot run, and only
-through the script, from an up-to-date `main` with a clean working tree:
+The path used while no `RELEASE_TOKEN` is configured, or whenever a release
+should go through review. Maintainers only, from an up-to-date `main` with a
+clean working tree:
 
 ```bash
-./scripts/release.sh --dry-run      # print the plan; changes nothing
-./scripts/release.sh --no-release   # bump, sync, test, commit, tag and push
+git switch -c release/vX.Y.Z           # use the version the dry run prints
+./scripts/release.sh --dry-run          # print the plan; changes nothing
+./scripts/release.sh --no-push          # bump, sync, test, build, commit and tag locally
+git push -u origin release/vX.Y.Z       # the branch only, not the tag yet
+gh pr create --base main --title "release: vX.Y.Z"
 ```
 
-The pushed tag starts `release.yml`, which builds and publishes the release as
-in the normal flow; `--no-release` leaves publishing to it. The script needs
-`cargo`, `git`, `dpkg-deb` and a git identity (`RELEASE_AUTHOR_NAME` and
-`RELEASE_AUTHOR_EMAIL`, or `git config user.name` and `user.email`), and the
-push to `main` needs rights that pass the branch rules. It also accepts an
-explicit level (`major`, `minor`, `patch`) or version (`X.Y.Z`), and
-`--no-push` to stop after the local commit and tag; it then prints the two
-`git push` commands that publish them. Do not use `--skip-tests` for a real
-release.
+When CI is green, merge the pull request with a **merge commit** (not squash
+or rebase, which would rewrite the commit the tag points to), with a subject
+that starts with `release:` so auto-release skips it, then publish the tag the
+script created:
+
+```bash
+gh pr merge <number> --merge --subject "release: vX.Y.Z (#<number>)"
+git push origin vX.Y.Z                  # starts release.yml
+```
+
+The script needs `cargo`, `git`, `dpkg-deb` and a git identity
+(`RELEASE_AUTHOR_NAME` and `RELEASE_AUTHOR_EMAIL`, or `git config user.name`
+and `user.email`). It also accepts an explicit level (`major`, `minor`,
+`patch`) or version (`X.Y.Z`). Do not use `--skip-tests` for a real release.
 
 Never create a `v*` tag yourself with `git tag`: `release.yml` builds whatever
 commit the tag points to and names the files after the version in that
 commit's `Cargo.toml`, so a hand-made tag skips the version sync and the test
-gate.
+gate. Push only the tag `release.sh` made.
 
 ## Release History
 
@@ -158,4 +167,7 @@ Dates are tag dates.
 - 2026-10-31: relicensed `MIT OR Apache-2.0` (`LICENSE-MIT`,
   `LICENSE-APACHE`), the prompt obfuscation and output redaction layers
   removed, and development moved to https://github.com/RaptorLabsHQ/raptorcode.
-  No release has been cut since.
+- `v0.7.0` (2026-12-02): the first open-source release, `MIT OR Apache-2.0`:
+  DeepSeek V4.1 Flash support, the agent harness upgrade (new tools,
+  `raptor run`, retries, context guard) and the open-source readiness work.
+  Cut through a release pull request.
