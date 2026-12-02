@@ -140,7 +140,7 @@ jobs:
         run: |
           if [ "$HAS_CLOUDFLARE_TOKEN" != "true" ] || [ -z "$R2_BUCKET" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "> R2 sync SKIPPED — set the CLOUDFLARE_API_TOKEN secret (R2 write scope) and the R2_DOWNLOADS_BUCKET repository variable to refresh the website downloads automatically. The account id comes from the token, or from an optional CLOUDFLARE_ACCOUNT_ID secret." >> "$GITHUB_STEP_SUMMARY""
+            echo "> R2 sync SKIPPED — set the CLOUDFLARE_API_TOKEN secret (R2 write scope) and the R2_DOWNLOADS_BUCKET repository variable to refresh the website downloads automatically. The account id comes from the token, or from an optional CLOUDFLARE_ACCOUNT_ID secret." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi

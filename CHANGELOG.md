@@ -8,6 +8,13 @@ All notable RaptorCode changes will be documented in this file.
 
 ## Unreleased
 
+### Fixed
+
+- **The download-mirror sync runs again.** v1.2.0's credential check in
+  `release.yml` had a shell quoting error, so its R2 sync job failed before
+  uploading anything (the account id was never printed); the v1.2.0 mirror
+  update was done by hand (2026-12-02).
+
 ## v1.2.0 - 2026-12-02
 
 ### Changed
