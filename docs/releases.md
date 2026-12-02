@@ -55,11 +55,18 @@ generated from the history.
 
 ## Current State
 
-`v0.7.0` (2026-12-02) is the first open-source release. No `RELEASE_TOKEN`
-secret is configured, so auto-release still skips the automatic cut (its run
-summary says so); releases are cut through a release pull request instead,
-as described under "Release Pull Request" below. That path needs no token and
-keeps every change to `main` behind the pull-request rules.
+`v0.7.0` (2026-12-02) is the first open-source release; it was cut through a
+release pull request (see "Release Pull Request" below). The automatic cut has
+been configured since the same day: `RELEASE_TOKEN` holds a fine-grained token
+limited to this repository with `Contents: write`, and the repository-admin
+role has a bypass on the `main` branch ruleset, so the workflow can push the
+release commit and tag directly. The next functional commit on `main` cuts the
+next release.
+
+The token expires. While the secret is missing, auto-release skips the cut and
+says so in its run summary; once the token has expired, the final push fails
+and nothing is published. Either way, cut the pending release through a
+release pull request, and add or renew the token.
 
 ## What Contributors Do
 
@@ -121,9 +128,9 @@ points to.
 
 ## Release Pull Request
 
-The path used while no `RELEASE_TOKEN` is configured, or whenever a release
-should go through review. Maintainers only, from an up-to-date `main` with a
-clean working tree:
+The fallback when the automatic cut is unavailable: no `RELEASE_TOKEN`, or an
+expired one. Maintainers only, from an up-to-date `main` with a clean working
+tree:
 
 ```bash
 git switch -c release/vX.Y.Z           # use the version the dry run prints

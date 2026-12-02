@@ -13,6 +13,10 @@ All notable RaptorCode changes will be documented in this file.
 - README and SECURITY.md point to the GitHub releases, with checksum and
   build-provenance verification; `docs/releases.md` documents the release
   pull request path that cut v0.7.0 (2026-12-02).
+- `docs/releases.md` records that the automatic release cut is configured: the
+  next functional commit on `main` is released without a pull request, and the
+  release pull request is the fallback when the token is missing or expired
+  (2026-12-02).
 
 ## v0.7.0 - 2026-12-02
 
