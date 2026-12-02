@@ -8,6 +8,8 @@ All notable RaptorCode changes will be documented in this file.
 
 ## Unreleased
 
+## v1.2.0 - 2026-12-02
+
 ### Changed
 
 - **The version line moves to 1.x.** v1.2.0 ships the same agent as v0.7.0

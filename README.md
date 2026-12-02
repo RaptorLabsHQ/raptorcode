@@ -156,15 +156,15 @@ carries a Linux `.deb`, a macOS universal archive and a Windows zip, each with a
 `.sha256` file and a build-provenance attestation. On Debian or Ubuntu:
 
 ```bash
-sudo apt install ./raptor-code_0.7.0_amd64.deb
+sudo apt install ./raptor-code_1.2.0_amd64.deb
 raptor --help
 ```
 
 Check a download before installing it:
 
 ```bash
-sha256sum -c raptor-code_0.7.0_amd64.deb.sha256
-gh attestation verify raptor-code_0.7.0_amd64.deb --repo RaptorLabsHQ/raptorcode
+sha256sum -c raptor-code_1.2.0_amd64.deb.sha256
+gh attestation verify raptor-code_1.2.0_amd64.deb --repo RaptorLabsHQ/raptorcode
 ```
 
 The macOS and Windows builds are not code-signed yet. The Linux package is

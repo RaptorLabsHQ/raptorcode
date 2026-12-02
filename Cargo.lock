@@ -1055,14 +1055,14 @@ dependencies = [
 
 [[package]]
 name = "raptor-agent"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "raptor-core",
 ]
 
 [[package]]
 name = "raptor-cli"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "crossterm",
  "globset",
@@ -1080,18 +1080,18 @@ dependencies = [
 
 [[package]]
 name = "raptor-core"
-version = "0.7.0"
+version = "1.2.0"
 
 [[package]]
 name = "raptor-git"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "raptor-core",
 ]
 
 [[package]]
 name = "raptor-providers"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "raptor-core",
  "reqwest",
@@ -1101,11 +1101,11 @@ dependencies = [
 
 [[package]]
 name = "raptor-sandbox"
-version = "0.7.0"
+version = "1.2.0"
 
 [[package]]
 name = "raptor-store"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "raptor-agent",
  "raptor-core",
@@ -1113,14 +1113,14 @@ dependencies = [
 
 [[package]]
 name = "raptor-tools"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "raptor-tui"
-version = "0.7.0"
+version = "1.2.0"
 dependencies = [
  "crossterm",
  "ratatui",
