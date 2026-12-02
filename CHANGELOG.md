@@ -13,6 +13,11 @@ All notable RaptorCode changes will be documented in this file.
 - **The version line moves to 1.x.** v1.2.0 ships the same agent as v0.7.0
   plus the documentation and release-automation updates below. The step from
   0.7.0 to 1.2.0 is a numbering decision, not a breaking change (2026-12-02).
+- **Release logs keep the Cloudflare account id private.** The download-mirror
+  job took the account id from a repository variable, which GitHub prints
+  unmasked in the public run log. It now reads an optional
+  `CLOUDFLARE_ACCOUNT_ID` secret or looks the id up with the API token, and
+  masks it before any command runs (2026-12-02).
 
 ### Documentation
 
