@@ -31,7 +31,7 @@
 <p align="center">
   <img src="assets/demo.gif" alt="raptor swarm run: frontend, backend, test and security agents working in parallel, each in its own git worktree, on the live dashboard until the swarm completes" width="900">
   <br>
-  <sub>A real <code>raptor swarm run</code> on DeepSeek V4.1 Flash: four specialists in parallel git worktrees, 5 min 19 s of work shown 8× faster. Actions outside the workspace are held for your confirmation.</sub>
+  <sub>A real <code>raptor swarm run</code> on DeepSeek V4.1 Flash: four specialists in parallel git worktrees, 5 min 19 s of work shown 8× faster. When agents tried to write and delete files outside their workspace, the tool policy asked first and both were declined; it is a guardrail, not a sandbox.</sub>
 </p>
 
 ---
