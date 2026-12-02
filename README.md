@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/RaptorLabsHQ/raptorcode/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/RaptorLabsHQ/raptorcode/ci.yml?branch=main&label=ci&logo=github" alt="CI"></a>
   <a href="https://github.com/RaptorLabsHQ/raptorcode/actions/workflows/security.yml"><img src="https://img.shields.io/github/actions/workflow/status/RaptorLabsHQ/raptorcode/security.yml?branch=main&label=cargo%20deny&logo=rust&logoColor=white" alt="cargo deny"></a>
-  <a href="https://github.com/RaptorLabsHQ/raptorcode/tags"><img src="https://img.shields.io/github/v/tag/RaptorLabsHQ/raptorcode?label=release&color=cc0000" alt="Latest release"></a>
+  <a href="https://github.com/RaptorLabsHQ/raptorcode/releases/latest"><img src="https://img.shields.io/github/v/release/RaptorLabsHQ/raptorcode?label=release&color=cc0000" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-444" alt="Linux, macOS, Windows">
   <img src="https://img.shields.io/badge/rust-1.88%2B-orange?logo=rust&logoColor=white" alt="Rust 1.88+">
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue" alt="License: MIT OR Apache-2.0"></a>
@@ -151,10 +151,24 @@ cargo install --path crates/raptor-cli --force --locked
 
 ### Prebuilt packages
 
-A Linux `.deb` of the last proprietary-era release (v0.6.5) is available from
-https://raptorcode.dev; it predates the open-source changes in this
-repository. Open-source releases will be published here on GitHub, with
-SHA-256 checksums, as the release pipeline cuts them.
+Each [GitHub release](https://github.com/RaptorLabsHQ/raptorcode/releases/latest)
+carries a Linux `.deb`, a macOS universal archive and a Windows zip, each with a
+`.sha256` file and a build-provenance attestation. On Debian or Ubuntu:
+
+```bash
+sudo apt install ./raptor-code_0.7.0_amd64.deb
+raptor --help
+```
+
+Check a download before installing it:
+
+```bash
+sha256sum -c raptor-code_0.7.0_amd64.deb.sha256
+gh attestation verify raptor-code_0.7.0_amd64.deb --repo RaptorLabsHQ/raptorcode
+```
+
+The macOS and Windows builds are not code-signed yet. The Linux package is
+also available from https://raptorcode.dev.
 
 The package is named `raptor-cli`; the installed commands are `raptor` and
 `raptorcode`. Build the Debian package locally with `./scripts/package-deb.sh`

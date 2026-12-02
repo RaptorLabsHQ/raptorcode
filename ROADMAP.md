@@ -1,6 +1,6 @@
 # RaptorCode Roadmap
 
-Date: 2026-12-01
+Date: 2026-12-02
 Author: Bob Vasic
 Company: RaptorLabs.dev
 
@@ -10,11 +10,10 @@ For the detailed, per-release history see [`CHANGELOG.md`](CHANGELOG.md). This f
 
 ## Current status
 
-The last tagged release is v0.6.5 (2026-08-17, published under the earlier
-proprietary license). Everything since — the move to `MIT OR Apache-2.0`, the
-DeepSeek V4.1 Flash support and the harness work below — is on `main` and in
-the `Unreleased` section of the changelog. The release pipeline will cut the
-next version from `main` once its release token is configured. Linux, macOS, and Windows are all blocking CI gates.
+v0.7.0 (2026-12-02) is the first open-source release (`MIT OR Apache-2.0`):
+Linux, macOS and Windows builds on GitHub Releases with checksums and
+build-provenance attestations. Linux, macOS, and Windows are all blocking CI
+gates.
 
 Shipped and stable (see the changelog for specifics):
 

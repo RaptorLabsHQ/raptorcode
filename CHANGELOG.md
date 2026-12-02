@@ -8,6 +8,12 @@ All notable RaptorCode changes will be documented in this file.
 
 ## Unreleased
 
+### Documentation
+
+- README and SECURITY.md point to the GitHub releases, with checksum and
+  build-provenance verification; `docs/releases.md` documents the release
+  pull request path that cut v0.7.0 (2026-12-02).
+
 ## v0.7.0 - 2026-12-02
 
 ### Added
