@@ -8,6 +8,8 @@ All notable RaptorCode changes will be documented in this file.
 
 ## Unreleased
 
+## v0.7.0 - 2026-12-02
+
 ### Added
 
 - **DeepSeek V4.1 Flash support under its current API name.** The model
