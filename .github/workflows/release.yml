@@ -125,7 +125,11 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     env:
-      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      # The Cloudflare account id is deliberately NOT read from a repository
+      # variable: GitHub prints job and step env in the run log, which anyone
+      # signed in can read on a public repository, and only secrets are masked.
+      # The upload step gets the id from the optional CLOUDFLARE_ACCOUNT_ID
+      # secret, or looks it up with the API token, and masks it first.
       R2_BUCKET: ${{ vars.R2_DOWNLOADS_BUCKET }}
     steps:
       - name: Check Cloudflare credentials
@@ -134,9 +138,9 @@ jobs:
         env:
           HAS_CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
         run: |
-          if [ "$HAS_CLOUDFLARE_TOKEN" != "true" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$R2_BUCKET" ]; then
+          if [ "$HAS_CLOUDFLARE_TOKEN" != "true" ] || [ -z "$R2_BUCKET" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "> R2 sync SKIPPED — set the CLOUDFLARE_API_TOKEN secret (R2 write scope) plus the CLOUDFLARE_ACCOUNT_ID and R2_DOWNLOADS_BUCKET repository variables to refresh the website downloads automatically." >> "$GITHUB_STEP_SUMMARY"
+            echo "> R2 sync SKIPPED — set the CLOUDFLARE_API_TOKEN secret (R2 write scope) and the R2_DOWNLOADS_BUCKET repository variable to refresh the website downloads automatically. The account id comes from the token, or from an optional CLOUDFLARE_ACCOUNT_ID secret." >> "$GITHUB_STEP_SUMMARY""
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
@@ -150,10 +154,25 @@ jobs:
       - name: Upload binaries to R2 under the version-less serving keys
         if: steps.creds.outputs.configured == 'true'
         shell: bash
-        # The API token is exposed to this step only.
+        # The API token (and the optional account-id secret) reach this step only.
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID_SECRET: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          # Resolve the account id without printing it: the optional secret, or
+          # else the single account the token can see. Mask it before use.
+          account_id="${ACCOUNT_ID_SECRET:-}"
+          if [ -z "$account_id" ]; then
+            accounts="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" https://api.cloudflare.com/client/v4/accounts)"
+            if [ "$(jq -r '.result | length' <<<"$accounts")" != "1" ]; then
+              echo "::error::The Cloudflare token does not see exactly one account; set the CLOUDFLARE_ACCOUNT_ID secret."
+              exit 1
+            fi
+            account_id="$(jq -r '.result[0].id' <<<"$accounts")"
+          fi
+          echo "::add-mask::${account_id}"
+          export CLOUDFLARE_ACCOUNT_ID="$account_id"
+
           shopt -s nullglob
           cd artifacts
           deb=(raptor-code_*_amd64.deb)
