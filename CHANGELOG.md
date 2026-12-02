@@ -8,6 +8,12 @@ All notable RaptorCode changes will be documented in this file.
 
 ## Unreleased
 
+### Documentation
+
+- README opens with a recording of a real `raptor swarm run`; questions, ideas
+  and show-and-tell go to GitHub Discussions (`SUPPORT.md`, issue-form links)
+  (2026-12-02).
+
 ### Fixed
 
 - **The download-mirror sync runs again.** v1.2.0's credential check in
