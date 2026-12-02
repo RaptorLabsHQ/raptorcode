@@ -56,7 +56,9 @@ generated from the history.
 ## Current State
 
 `v0.7.0` (2026-12-02) is the first open-source release; it was cut through a
-release pull request (see "Release Pull Request" below). The automatic cut has
+release pull request (see "Release Pull Request" below). `v1.2.0` (the same
+day) moved the version line to 1.x: a version chosen by hand, cut the same way
+with the version passed to `release.sh`. The automatic cut has
 been configured since the same day: `RELEASE_TOKEN` holds a fine-grained token
 limited to this repository with `Contents: write`, and the repository-admin
 role has a bypass on the `main` branch ruleset, so the workflow can push the
@@ -128,9 +130,10 @@ points to.
 
 ## Release Pull Request
 
-The fallback when the automatic cut is unavailable: no `RELEASE_TOKEN`, or an
-expired one. Maintainers only, from an up-to-date `main` with a clean working
-tree:
+The fallback when the automatic cut is unavailable (no `RELEASE_TOKEN`, or an
+expired one), and the way to release a version chosen by hand: pass it to
+`release.sh` (for example `./scripts/release.sh --no-push 1.2.0`). Maintainers
+only, from an up-to-date `main` with a clean working tree:
 
 ```bash
 git switch -c release/vX.Y.Z           # use the version the dry run prints

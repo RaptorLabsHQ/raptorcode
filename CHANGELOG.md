@@ -8,6 +8,12 @@ All notable RaptorCode changes will be documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- **The version line moves to 1.x.** v1.2.0 ships the same agent as v0.7.0
+  plus the documentation and release-automation updates below. The step from
+  0.7.0 to 1.2.0 is a numbering decision, not a breaking change (2026-12-02).
+
 ### Documentation
 
 - README and SECURITY.md point to the GitHub releases, with checksum and
