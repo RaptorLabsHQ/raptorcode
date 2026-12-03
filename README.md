@@ -19,6 +19,7 @@
 </p>
 
 <p align="center">
+  <a href="https://raptorcode.dev/docs">Docs</a> ·
   <a href="#install">Install</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#what-it-does">Features</a> ·
@@ -349,6 +350,10 @@ metadata foundations and are not yet an active policy enforcement system.
 ```
 
 ## Documentation
+
+The user documentation, with guides, the CLI reference and troubleshooting, is
+at **[raptorcode.dev/docs](https://raptorcode.dev/docs)**. The design notes in
+this repository:
 
 - [Architecture](docs/architecture.md)
 - [Security Design](docs/security.md)
