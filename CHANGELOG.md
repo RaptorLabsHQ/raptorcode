@@ -23,6 +23,12 @@ All notable RaptorCode changes will be documented in this file.
   uploading anything (the account id was never printed); the v1.2.0 mirror
   update was done by hand (2026-12-02).
 
+### Security
+
+- `Cargo.lock` moves `pin-project-lite` from 0.2.17, which was yanked from
+  crates.io, to 0.2.19; the nightly dependency check passes again
+  (2026-12-03).
+
 ## v1.2.0 - 2026-12-02
 
 ### Changed
