@@ -10,6 +10,8 @@ All notable RaptorCode changes will be documented in this file.
 
 ### Documentation
 
+- The README links the documentation site, raptorcode.dev/docs: guides, the
+  CLI reference and troubleshooting (2026-12-02).
 - README opens with a recording of a real `raptor swarm run`; questions, ideas
   and show-and-tell go to GitHub Discussions (`SUPPORT.md`, issue-form links)
   (2026-12-02).
